@@ -1,0 +1,1189 @@
+import {
+  type CoreStats,
+  type DirectionPlan,
+  type PartialAnalysis,
+  type SlOptimization,
+  type TimeframeAnalysis,
+  type TpOptimization,
+  type TradeLike,
+  type TrendAnalysis,
+  computeCoreStats,
+  computeDirectionPlan,
+  computePartialAnalysis,
+  computeSlOptimization,
+  computeTimeframeAnalysis,
+  computeTpOptimization,
+  computeTrendAnalysis,
+  isLiquidatedTrade,
+} from './skillInsights';
+
+export type ExportCategory = 'candle' | 'real' | 'game' | 'all';
+export type ExportFormat = 'html' | 'csv' | 'md' | 'json';
+
+export interface LiquidatedSetLike {
+  id?: string;
+  setNum?: number;
+  label?: string;
+  ts?: number;
+  items?: TradeLike[];
+}
+
+export interface ReportContext {
+  realTrades: TradeLike[];
+  virtualTrades: TradeLike[];
+  reviewTrades: TradeLike[];
+  gameTrades: TradeLike[];
+  liquidatedSets: LiquidatedSetLike[];
+  candleTrades: TradeLike[];
+  feeRate: number;
+  gameLev: number;
+  candleLev: number;
+  gameSetSize: number;
+  timezone: string;
+}
+
+export interface NormalizedRow {
+  idx: number;
+  categoryLabel: string;
+  dateStr: string;
+  ts: number;
+  symbol: string;
+  tf: string;
+  side: string;
+  usedLev: number;
+  entry: number | null;
+  exit: number | null;
+  pct: number;
+  rawPct: number;
+  reason: string;
+  status: string;
+  liquidated: boolean;
+  barsHeld: number | null;
+  maePct: number | null;
+  mfePct: number | null;
+  memo: string;
+  raw: TradeLike;
+}
+
+export interface SetSummaryRow {
+  label: string;
+  count: number;
+  wins: number;
+  losses: number;
+  wr: number;
+  avgPct: number;
+  cumPct: number;
+  mddPct: number;
+  liqs: number;
+  note: string;
+}
+
+export interface CategoryOverviewRow {
+  key: string;
+  label: string;
+  count: number;
+  wr: number;
+  avgPct: number;
+  cumPct: number;
+  liqs: number;
+}
+
+export interface ReportPayload {
+  category: ExportCategory;
+  title: string;
+  fileStem: string;
+  exportedAtIso: string;
+  exportedAtDisplay: string;
+  timezone: string;
+  feeRate: number;
+  refLev: number;
+  isDirectionOnly: boolean;
+  rows: NormalizedRow[];
+  core: CoreStats;
+  longStats: CoreStats;
+  shortStats: CoreStats;
+  partial: PartialAnalysis;
+  timeframe: TimeframeAnalysis;
+  slOpt: SlOptimization;
+  tpOpt: TpOptimization;
+  trend: TrendAnalysis;
+  directionPlan: DirectionPlan | null;
+  sets: SetSummaryRow[];
+  categoryOverview: CategoryOverviewRow[];
+  symbolBreakdown: SetSummaryRow[];
+}
+
+const CATEGORY_META: Record<ExportCategory, {title: string; fileStem: string}> = {
+  candle: {title: '봉판단 방향 연습 보고서', fileStem: '봉판단_보고서'},
+  real: {title: '실제 매매 분석 보고서', fileStem: '실제매매_보고서'},
+  game: {title: '랜덤게임 연습 보고서', fileStem: '랜덤게임_보고서'},
+  all: {title: '전체 통합 매매 보고서', fileStem: '전체통합_보고서'},
+};
+
+export function getCategoryLabel(cat: ExportCategory): string {
+  if (cat === 'candle') return '봉판단';
+  if (cat === 'real') return '실제 매매';
+  if (cat === 'game') return '랜덤게임';
+  return '전체 통합';
+}
+
+function fmtDate(val: unknown, tz: string): {ts: number; str: string} {
+  let ms = 0;
+  if (typeof val === 'number' && Number.isFinite(val) && val > 0) {
+    ms = val < 1e12 ? val * 1000 : val;
+  } else if (typeof val === 'string' && val.trim()) {
+    const parsed = Date.parse(val);
+    if (Number.isFinite(parsed) && parsed > 0) ms = parsed;
+    else return {ts: 0, str: val.trim()};
+  }
+  if (!ms) return {ts: 0, str: '-'};
+  try {
+    const d = new Date(ms);
+    const fmt = new Intl.DateTimeFormat('ko-KR', {
+      timeZone: tz || 'Asia/Seoul',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    });
+    return {ts: ms, str: fmt.format(d)};
+  } catch {
+    const d = new Date(ms);
+    return {ts: ms, str: d.toISOString().slice(0, 16).replace('T', ' ')};
+  }
+}
+
+function fmtNum(v: number | null | undefined, digits = 2): string {
+  if (v == null || !Number.isFinite(v)) return '-';
+  return v.toFixed(digits);
+}
+
+function fmtSigned(v: number | null | undefined, digits = 2, suffix = '%'): string {
+  if (v == null || !Number.isFinite(v)) return '-';
+  return `${v >= 0 ? '+' : ''}${v.toFixed(digits)}${suffix}`;
+}
+
+function fmtPrice(v: number | null | undefined): string {
+  if (v == null || !Number.isFinite(v) || v <= 0) return '-';
+  if (v >= 1000) return v.toLocaleString('en-US', {maximumFractionDigits: 2});
+  if (v >= 1) return v.toFixed(4).replace(/\.?0+$/, '');
+  return v.toFixed(6).replace(/\.?0+$/, '');
+}
+
+function fmtPf(pf: number | null | undefined): string {
+  if (pf == null || !Number.isFinite(pf)) return '-';
+  if (pf >= 99) return '∞';
+  return pf.toFixed(2);
+}
+
+function resolveRawPct(t: TradeLike, usedLev: number): number {
+  if (t.rawPct != null && Number.isFinite(Number(t.rawPct))) {
+    return Number(t.rawPct);
+  }
+  const ep = Number(t.entry) || 0;
+  const xp = Number(t.exit) || 0;
+  if (ep > 0 && xp > 0) {
+    const s = String(t.side || '').toUpperCase();
+    if (s === 'LONG') return ((xp - ep) / ep) * 100;
+    if (s === 'SHORT') return ((ep - xp) / ep) * 100;
+  }
+  const pct = Number(t.pct) || 0;
+  return pct / Math.max(1, usedLev);
+}
+
+function normalizeTrade(
+  t: TradeLike,
+  idx: number,
+  categoryLabel: string,
+  tz: string,
+  fallbackLev: number,
+  statusOverride?: string,
+): NormalizedRow {
+  const anyT = t as TradeLike & {
+    openTime?: number | string;
+    date?: string;
+    lastPrice?: number;
+    verdict?: string;
+    memo?: string;
+  };
+  const usedLev = Math.max(1, Number(t.usedLev) || fallbackLev || 1);
+  const pct = Number.isFinite(Number(t.pct)) ? Math.max(-100, Number(t.pct)) : 0;
+  const rawPct = resolveRawPct(t, usedLev);
+  const liq = isLiquidatedTrade(t, pct);
+  const {ts, str} = fmtDate(
+    anyT.openTime ?? anyT.date ?? t.createdAt ?? t.ts ?? t.closeTime,
+    tz,
+  );
+  const ep = Number(t.entry);
+  const xp = Number(t.exit ?? anyT.lastPrice);
+  const bars = Number(t.barsHeld ?? t.bars);
+  const mae = t.maePct != null && Number.isFinite(Number(t.maePct)) ? Number(t.maePct) : null;
+  const mfe = t.mfePct != null && Number.isFinite(Number(t.mfePct)) ? Number(t.mfePct) : null;
+  const sideRaw = String(t.side || '').toUpperCase();
+  const side = sideRaw === 'LONG' ? 'LONG' : sideRaw === 'SHORT' ? 'SHORT' : sideRaw || '-';
+  const defaultStatus = liq
+    ? '청산'
+    : t.status === 'pending'
+      ? '대기'
+      : t.status === 'open'
+        ? '진행중'
+        : anyT.verdict || '완료';
+
+  return {
+    idx: idx + 1,
+    categoryLabel,
+    dateStr: str,
+    ts,
+    symbol: String(t.symbol || '-'),
+    tf: String(t.tf || '-').toUpperCase(),
+    side,
+    usedLev,
+    entry: Number.isFinite(ep) && ep > 0 ? ep : null,
+    exit: Number.isFinite(xp) && xp > 0 ? xp : null,
+    pct,
+    rawPct,
+    reason: String(t.reason || (liq ? '강제청산' : '-')),
+    status: statusOverride || defaultStatus,
+    liquidated: liq,
+    barsHeld: Number.isFinite(bars) && bars > 0 ? bars : null,
+    maePct: mae,
+    mfePct: mfe,
+    memo: String(anyT.memo || ''),
+    raw: {
+      ...t,
+      pct,
+      rawPct,
+      usedLev,
+      liquidated: liq,
+    },
+  };
+}
+
+function buildSetRows(
+  rows: NormalizedRow[],
+  mode: 'candle' | 'game' | 'real' | 'all',
+  setSize: number,
+  liquidatedSets: LiquidatedSetLike[],
+  gameActiveRows: NormalizedRow[],
+): SetSummaryRow[] {
+  const out: SetSummaryRow[] = [];
+
+  if (mode === 'candle') {
+    const sz = 20;
+    for (let i = 0; i < rows.length; i += sz) {
+      const chunk = rows.slice(i, i + sz);
+      const st = computeCoreStats(
+        chunk.map((r) => ({pct: r.rawPct, liquidated: false, bars: r.barsHeld})),
+      );
+      const setNum = Math.floor(i / sz) + 1;
+      out.push({
+        label: `봉판단 세트 #${setNum}`,
+        count: st.count,
+        wins: st.wins,
+        losses: st.losses,
+        wr: st.wr,
+        avgPct: st.avgPct,
+        cumPct: st.cumPct,
+        mddPct: st.mddPct,
+        liqs: 0,
+        note: chunk.length === sz ? '완료 (1x 방향)' : `진행중 ${chunk.length}/${sz}`,
+      });
+    }
+    return out;
+  }
+
+  if (mode === 'game') {
+    // 청산된 세트 먼저 정리
+    liquidatedSets.forEach((s, idx) => {
+      const items = Array.isArray(s.items) ? s.items : [];
+      if (!items.length) return;
+      const st = computeCoreStats(
+        items.map((it) => ({
+          pct: Number.isFinite(Number(it.pct)) ? Number(it.pct) : 0,
+          liquidated: isLiquidatedTrade(it, Number(it.pct) || 0),
+          bars: Number(it.barsHeld ?? it.bars) || null,
+        })),
+      );
+      out.push({
+        label: s.label || `청산 세트 #${s.setNum || idx + 1}`,
+        count: st.count,
+        wins: st.wins,
+        losses: st.losses,
+        wr: st.wr,
+        avgPct: st.avgPct,
+        cumPct: st.cumPct,
+        mddPct: st.mddPct,
+        liqs: st.liqs,
+        note: '청산 종료',
+      });
+    });
+
+    const sz = Math.max(1, setSize || 20);
+    for (let i = 0; i < gameActiveRows.length; i += sz) {
+      const chunk = gameActiveRows.slice(i, i + sz);
+      const st = computeCoreStats(
+        chunk.map((r) => ({pct: r.pct, liquidated: r.liquidated, bars: r.barsHeld})),
+      );
+      const rNum = Math.floor(i / sz) + 1;
+      out.push({
+        label: `랜덤 세트 #${rNum}`,
+        count: st.count,
+        wins: st.wins,
+        losses: st.losses,
+        wr: st.wr,
+        avgPct: st.avgPct,
+        cumPct: st.cumPct,
+        mddPct: st.mddPct,
+        liqs: st.liqs,
+        note: chunk.length === sz ? '완료' : `진행중 ${chunk.length}/${sz}`,
+      });
+    }
+    return out;
+  }
+
+  // 실제 매매 / 전체: 타임프레임 & 방향별 요약
+  const tfGroups: Record<string, NormalizedRow[]> = {};
+  for (const r of rows) {
+    const k = r.tf && r.tf !== '-' ? r.tf : '기타';
+    if (!tfGroups[k]) tfGroups[k] = [];
+    tfGroups[k].push(r);
+  }
+  for (const [tf, list] of Object.entries(tfGroups)) {
+    const st = computeCoreStats(
+      list.map((r) => ({pct: r.pct, liquidated: r.liquidated, bars: r.barsHeld})),
+    );
+    out.push({
+      label: `타임프레임 ${tf}`,
+      count: st.count,
+      wins: st.wins,
+      losses: st.losses,
+      wr: st.wr,
+      avgPct: st.avgPct,
+      cumPct: st.cumPct,
+      mddPct: st.mddPct,
+      liqs: st.liqs,
+      note: `PF ${fmtPf(st.pf)}`,
+    });
+  }
+  return out;
+}
+
+function buildSymbolRows(rows: NormalizedRow[], useRawPct: boolean): SetSummaryRow[] {
+  const map: Record<string, NormalizedRow[]> = {};
+  for (const r of rows) {
+    const k = r.symbol || '-';
+    if (!map[k]) map[k] = [];
+    map[k].push(r);
+  }
+  return Object.entries(map)
+    .map(([sym, list]) => {
+      const st = computeCoreStats(
+        list.map((r) => ({
+          pct: useRawPct ? r.rawPct : r.pct,
+          liquidated: useRawPct ? false : r.liquidated,
+          bars: r.barsHeld,
+        })),
+      );
+      return {
+        label: sym,
+        count: st.count,
+        wins: st.wins,
+        losses: st.losses,
+        wr: st.wr,
+        avgPct: st.avgPct,
+        cumPct: st.cumPct,
+        mddPct: st.mddPct,
+        liqs: useRawPct ? 0 : st.liqs,
+        note: `PF ${fmtPf(st.pf)}`,
+      };
+    })
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 12);
+}
+
+export function buildReportPayload(
+  category: ExportCategory,
+  ctx: ReportContext,
+): ReportPayload {
+  const tz = ctx.timezone || 'Asia/Seoul';
+  const feeRate = Math.max(0, Number(ctx.feeRate) || 0.05);
+  const now = new Date();
+  const exportedAtIso = now.toISOString();
+  const exportedAtDisplay = fmtDate(now.getTime(), tz).str;
+
+  const realNorm = (ctx.realTrades || []).map((t, i) =>
+    normalizeTrade(t, i, '실제매매', tz, 1),
+  );
+  const virtNorm = (ctx.virtualTrades || []).map((t, i) =>
+    normalizeTrade(t, i, '가상매매', tz, 1),
+  );
+  const revNorm = (ctx.reviewTrades || []).map((t, i) =>
+    normalizeTrade(t, i, '복기연습', tz, 1),
+  );
+  const gameActiveNorm = (ctx.gameTrades || []).map((t, i) =>
+    normalizeTrade(t, i, '랜덤게임', tz, ctx.gameLev || 5),
+  );
+  const liqNorm: NormalizedRow[] = [];
+  (ctx.liquidatedSets || []).forEach((s) => {
+    (s?.items || []).forEach((t) => {
+      liqNorm.push(
+        normalizeTrade(t, liqNorm.length, '랜덤게임(청산)', tz, ctx.gameLev || 5, '청산세트'),
+      );
+    });
+  });
+  const gameAllNorm = [...liqNorm, ...gameActiveNorm].map((r, i) => ({...r, idx: i + 1}));
+  const candleNorm = (ctx.candleTrades || []).map((t, i) =>
+    normalizeTrade(t, i, '봉판단', tz, 1, t.rawPct != null ? (t.rawPct > 0 ? '적중' : t.rawPct < 0 ? '빗나감' : '보합') : undefined),
+  );
+
+  const selectedRows =
+    category === 'candle'
+      ? candleNorm
+      : category === 'real'
+        ? realNorm
+        : category === 'game'
+          ? gameAllNorm
+          : [
+              ...realNorm,
+              ...virtNorm,
+              ...revNorm,
+              ...gameAllNorm,
+              ...candleNorm,
+            ].map((r, i) => ({...r, idx: i + 1}));
+
+  const isDirectionOnly = category === 'candle';
+  const refLev =
+    category === 'game'
+      ? Math.max(1, Number(ctx.gameLev) || 5)
+      : category === 'candle'
+        ? 1
+        : Math.max(1, Number(ctx.candleLev) || 5);
+
+  const statInputs = (list: NormalizedRow[]) =>
+    list.map((r) => ({
+      pct: isDirectionOnly ? r.rawPct : r.pct,
+      liquidated: isDirectionOnly ? false : r.liquidated,
+      bars: r.barsHeld,
+    }));
+
+  const core = computeCoreStats(statInputs(selectedRows));
+  const longStats = computeCoreStats(
+    statInputs(selectedRows.filter((r) => r.side === 'LONG')),
+  );
+  const shortStats = computeCoreStats(
+    statInputs(selectedRows.filter((r) => r.side === 'SHORT')),
+  );
+
+  const tradeLikes = selectedRows.map((r) => r.raw);
+  const partial = computePartialAnalysis(tradeLikes);
+  const timeframe = computeTimeframeAnalysis(tradeLikes);
+  const slLev =
+    category === 'candle'
+      ? Math.max(1, Number(ctx.candleLev) || 5)
+      : refLev;
+  const slOpt = computeSlOptimization(tradeLikes, slLev, feeRate);
+  const tpOpt = computeTpOptimization(tradeLikes, slLev, feeRate);
+  const trend = computeTrendAnalysis(tradeLikes);
+  const directionPlan =
+    category === 'candle' || (category === 'all' && candleNorm.length > 0)
+      ? computeDirectionPlan(
+          candleNorm.map((r) => r.raw),
+          feeRate,
+        )
+      : null;
+
+  const sets = buildSetRows(
+    selectedRows,
+    category,
+    ctx.gameSetSize || 20,
+    ctx.liquidatedSets || [],
+    gameActiveNorm,
+  );
+
+  const mkOv = (key: string, label: string, list: NormalizedRow[], useRaw = false): CategoryOverviewRow => {
+    const st = computeCoreStats(
+      list.map((r) => ({
+        pct: useRaw ? r.rawPct : r.pct,
+        liquidated: useRaw ? false : r.liquidated,
+        bars: r.barsHeld,
+      })),
+    );
+    return {
+      key,
+      label,
+      count: st.count,
+      wr: st.wr,
+      avgPct: st.avgPct,
+      cumPct: st.cumPct,
+      liqs: useRaw ? 0 : st.liqs,
+    };
+  };
+
+  const categoryOverview: CategoryOverviewRow[] =
+    category === 'all'
+      ? [
+          mkOv('real', '실제 매매', realNorm),
+          mkOv('virtual', '가상 매매', virtNorm),
+          mkOv('review', '복기 연습', revNorm),
+          mkOv('game', '랜덤게임 (진행중)', gameActiveNorm),
+          mkOv('liq', '랜덤게임 (청산세트)', liqNorm),
+          mkOv('candle', '봉판단 (1x 방향)', candleNorm, true),
+        ]
+      : [];
+
+  const symbolBreakdown = buildSymbolRows(selectedRows, isDirectionOnly);
+  const meta = CATEGORY_META[category];
+
+  return {
+    category,
+    title: meta.title,
+    fileStem: meta.fileStem,
+    exportedAtIso,
+    exportedAtDisplay,
+    timezone: tz,
+    feeRate,
+    refLev,
+    isDirectionOnly,
+    rows: selectedRows,
+    core,
+    longStats,
+    shortStats,
+    partial,
+    timeframe,
+    slOpt,
+    tpOpt,
+    trend,
+    directionPlan,
+    sets,
+    categoryOverview,
+    symbolBreakdown,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 1. HTML 보고서 생성 (브라우저 열기 & 인쇄/PDF 대응)
+// ---------------------------------------------------------------------------
+function escHtml(v: unknown): string {
+  return String(v ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export function renderHtmlReport(p: ReportPayload): string {
+  const pctClass = (v: number | null | undefined) =>
+    v == null || !Number.isFinite(v) || Math.abs(v) < 1e-9
+      ? 'neu'
+      : v > 0
+        ? 'pos'
+        : 'neg';
+
+  const unitLabel = p.isDirectionOnly ? '1x 방향' : `기준 ${p.refLev}x`;
+
+  const dirSection = p.directionPlan
+    ? `
+    <section class="card">
+      <div class="sec-hd">
+        <h2>봉판단 맞춤 추천 세팅 (Tab 현황)</h2>
+        <span class="badge sky">${
+          p.directionPlan.confidence === 'high'
+            ? '신뢰도 높음 (30판+)'
+            : p.directionPlan.confidence === 'mid'
+              ? '신뢰도 보통 (10~29판)'
+              : p.directionPlan.confidence === 'low'
+                ? '표본 수집중 (10판 미만)'
+                : '대기'
+        }</span>
+      </div>
+      <p class="summary">${escHtml(p.directionPlan.summary)}</p>
+      <div class="grid4">
+        <div class="kpi amber">
+          <div class="k">적정 레버리지</div>
+          <div class="v">${p.directionPlan.recLev}x</div>
+          <div class="sub">안정 ${p.directionPlan.safeLev}x · 최대 ${p.directionPlan.maxLev}x</div>
+        </div>
+        <div class="kpi neg-box">
+          <div class="k">손절 (SL)</div>
+          <div class="v">-${p.directionPlan.sl1xPct.toFixed(2)}%</div>
+          <div class="sub">${p.directionPlan.recLev}x 기준 -${p.directionPlan.slLevPct.toFixed(1)}%</div>
+        </div>
+        <div class="kpi sky-box">
+          <div class="k">1차 반익절 (${p.directionPlan.partialRr}R)</div>
+          <div class="v">+${p.directionPlan.partial1xPct.toFixed(2)}%</div>
+          <div class="sub">${p.directionPlan.recLev}x 기준 +${p.directionPlan.partialLevPct.toFixed(1)}%</div>
+        </div>
+        <div class="kpi pos-box">
+          <div class="k">최종 익절 (${p.directionPlan.tpRr}R)</div>
+          <div class="v">+${p.directionPlan.tp1xPct.toFixed(2)}%</div>
+          <div class="sub">${p.directionPlan.recLev}x 기준 +${p.directionPlan.tpLevPct.toFixed(1)}%</div>
+        </div>
+      </div>
+      <div class="mini-grid">
+        <div><span>손익분기 승률</span><b>${p.directionPlan.breakEvenWr.toFixed(1)}%</b></div>
+        <div><span>1x 기대값</span><b class="${pctClass(p.directionPlan.planExp1x)}">${fmtSigned(p.directionPlan.planExp1x)}</b></div>
+        <div><span>손익비 PF</span><b>${fmtPf(p.directionPlan.planPf)}</b></div>
+        <div><span>추천배율 예상 복리</span><b class="${pctClass(p.directionPlan.planCumAtRecLev)}">${fmtSigned(p.directionPlan.planCumAtRecLev, 1)}</b></div>
+        <div><span>예상 MDD</span><b class="neg">-${p.directionPlan.planMddAtRecLev.toFixed(1)}%</b></div>
+        <div><span>수익봉 역행 MAE P75</span><b>${p.directionPlan.winMaeP75_1x != null ? `-${p.directionPlan.winMaeP75_1x.toFixed(2)}%` : '-'}</b></div>
+        <div><span>수익봉 도달 MFE 중앙</span><b>${p.directionPlan.winMfeP50_1x != null ? `+${p.directionPlan.winMfeP50_1x.toFixed(2)}%` : '-'}</b></div>
+        <div><span>수익봉 도달 MFE P75</span><b>${p.directionPlan.winMfeP75_1x != null ? `+${p.directionPlan.winMfeP75_1x.toFixed(2)}%` : '-'}</b></div>
+      </div>
+    </section>`
+    : '';
+
+  const ovSection = p.categoryOverview.length
+    ? `
+    <section class="card">
+      <div class="sec-hd"><h2>종류별 전체 현황</h2></div>
+      <div class="tbl-wrap">
+        <table>
+          <thead><tr><th>종류</th><th>건수</th><th>승률</th><th>평균 수익률</th><th>복리 누적</th><th>청산</th></tr></thead>
+          <tbody>
+            ${p.categoryOverview
+              .map(
+                (o) => `<tr>
+                  <td><b>${escHtml(o.label)}</b></td>
+                  <td class="num">${o.count}</td>
+                  <td class="num">${o.count ? `${o.wr.toFixed(1)}%` : '-'}</td>
+                  <td class="num ${pctClass(o.avgPct)}">${o.count ? fmtSigned(o.avgPct) : '-'}</td>
+                  <td class="num ${pctClass(o.cumPct)}">${o.count ? fmtSigned(o.cumPct, 1) : '-'}</td>
+                  <td class="num ${o.liqs ? 'neg' : ''}">${o.liqs}</td>
+                </tr>`,
+              )
+              .join('')}
+          </tbody>
+        </table>
+      </div>
+    </section>`
+    : '';
+
+  const setSection = p.sets.length
+    ? `
+    <section class="card">
+      <div class="sec-hd"><h2>${p.category === 'candle' || p.category === 'game' ? '세트 / 라운드별 현황' : '타임프레임별 현황'}</h2></div>
+      <div class="tbl-wrap">
+        <table>
+          <thead><tr><th>구분</th><th>건수</th><th>전적</th><th>승률</th><th>평균</th><th>복리 누적</th><th>MDD</th><th>비고</th></tr></thead>
+          <tbody>
+            ${p.sets
+              .map(
+                (s) => `<tr>
+                  <td><b>${escHtml(s.label)}</b></td>
+                  <td class="num">${s.count}</td>
+                  <td class="num">${s.wins}승 ${s.losses}패</td>
+                  <td class="num">${s.count ? `${s.wr.toFixed(1)}%` : '-'}</td>
+                  <td class="num ${pctClass(s.avgPct)}">${s.count ? fmtSigned(s.avgPct) : '-'}</td>
+                  <td class="num ${pctClass(s.cumPct)}">${s.count ? fmtSigned(s.cumPct, 1) : '-'}</td>
+                  <td class="num neg">-${s.mddPct.toFixed(1)}%</td>
+                  <td>${escHtml(s.note)}</td>
+                </tr>`,
+              )
+              .join('')}
+          </tbody>
+        </table>
+      </div>
+    </section>`
+    : '';
+
+  const symSection = p.symbolBreakdown.length
+    ? `
+    <section class="card">
+      <div class="sec-hd"><h2>종목별 요약 (상위 ${p.symbolBreakdown.length})</h2></div>
+      <div class="tbl-wrap">
+        <table>
+          <thead><tr><th>종목</th><th>건수</th><th>전적</th><th>승률</th><th>평균</th><th>복리 누적</th><th>MDD</th><th>PF</th></tr></thead>
+          <tbody>
+            ${p.symbolBreakdown
+              .map(
+                (s) => `<tr>
+                  <td><b>${escHtml(s.label)}</b></td>
+                  <td class="num">${s.count}</td>
+                  <td class="num">${s.wins}승 ${s.losses}패</td>
+                  <td class="num">${s.wr.toFixed(1)}%</td>
+                  <td class="num ${pctClass(s.avgPct)}">${fmtSigned(s.avgPct)}</td>
+                  <td class="num ${pctClass(s.cumPct)}">${fmtSigned(s.cumPct, 1)}</td>
+                  <td class="num neg">-${s.mddPct.toFixed(1)}%</td>
+                  <td class="num">${escHtml(s.note.replace('PF ', ''))}</td>
+                </tr>`,
+              )
+              .join('')}
+          </tbody>
+        </table>
+      </div>
+    </section>`
+    : '';
+
+  const insightsSection = `
+    <section class="card">
+      <div class="sec-hd"><h2>5대 실력 진단 (\` 키 통합 분석 요약)</h2></div>
+      <div class="diag-list">
+        <div class="diag-item">
+          <div class="diag-k">1. 반익절 O vs X</div>
+          <div class="diag-v">${escHtml(p.partial.summary)}</div>
+        </div>
+        <div class="diag-item">
+          <div class="diag-k">2. 1시간봉 vs 4시간봉</div>
+          <div class="diag-v">${escHtml(p.timeframe.summary)}</div>
+        </div>
+        <div class="diag-item">
+          <div class="diag-k">3. 최적 스탑로스 (SL)</div>
+          <div class="diag-v">${escHtml(p.slOpt.summary)}</div>
+        </div>
+        <div class="diag-item">
+          <div class="diag-k">4. 최적 반익절 %</div>
+          <div class="diag-v">${escHtml(p.tpOpt.summary)}</div>
+        </div>
+        <div class="diag-item">
+          <div class="diag-k">5. MA200 추세 vs 역추세</div>
+          <div class="diag-v">${escHtml(p.trend.summary)}</div>
+        </div>
+      </div>
+    </section>`;
+
+  const tradeRowsHtml = p.rows.length
+    ? p.rows
+        .map((r) => {
+          const dispPct = p.isDirectionOnly ? r.rawPct : r.pct;
+          return `<tr>
+            <td class="num">${r.idx}</td>
+            <td>${escHtml(r.categoryLabel)}</td>
+            <td class="num">${escHtml(r.dateStr)}</td>
+            <td><b>${escHtml(r.symbol)}</b></td>
+            <td>${escHtml(r.tf)}</td>
+            <td class="${r.side === 'LONG' ? 'sky' : r.side === 'SHORT' ? 'amb' : ''}"><b>${r.side === 'LONG' ? '▲ 롱' : r.side === 'SHORT' ? '▼ 숏' : escHtml(r.side)}</b></td>
+            <td class="num">${p.isDirectionOnly ? '1x' : `${r.usedLev}x`}</td>
+            <td class="num">${fmtPrice(r.entry)}</td>
+            <td class="num">${fmtPrice(r.exit)}</td>
+            <td class="num ${pctClass(dispPct)}"><b>${fmtSigned(dispPct)}</b></td>
+            <td class="num ${pctClass(r.rawPct)}">${fmtSigned(r.rawPct)}</td>
+            <td class="num">${r.maePct != null ? `-${r.maePct.toFixed(2)}%` : '-'}</td>
+            <td class="num">${r.mfePct != null ? `+${r.mfePct.toFixed(2)}%` : '-'}</td>
+            <td>${escHtml(r.reason)}</td>
+            <td>${escHtml(r.status)}</td>
+            <td>${escHtml(r.memo)}</td>
+          </tr>`;
+        })
+        .join('')
+    : `<tr><td colspan="16" style="text-align:center;color:#94a3b8;padding:24px;">저장된 거래 내역이 없습니다.</td></tr>`;
+
+  return `<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>${escHtml(p.title)} (${escHtml(p.exportedAtIso.slice(0, 10))})</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: 'Pretendard', 'Noto Sans KR', -apple-system, BlinkMacSystemFont, sans-serif; background: #070a11; color: #e2e8f0; line-height: 1.5; }
+  .wrap { max-width: 1220px; margin: 0 auto; padding: 24px 20px 48px; }
+  header { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px; padding-bottom: 16px; border-bottom: 1px solid #1e293b; margin-bottom: 18px; }
+  h1 { margin: 0; font-size: 22px; font-weight: 800; color: #f8fafc; letter-spacing: -0.02em; }
+  .meta { font-size: 12px; color: #94a3b8; margin-top: 4px; }
+  .print-btn { border: 1px solid #38bdf8; background: rgba(56,189,248,0.16); color: #bae6fd; font-weight: 700; font-size: 12px; border-radius: 8px; padding: 7px 14px; cursor: pointer; }
+  .print-btn:hover { background: rgba(56,189,248,0.28); }
+  .card { background: #0b111d; border: 1px solid #1e293b; border-radius: 12px; padding: 16px; margin-bottom: 14px; break-inside: avoid; }
+  .sec-hd { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+  h2 { margin: 0; font-size: 14px; font-weight: 800; color: #f1f5f9; }
+  .badge { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 6px; border: 1px solid #334155; color: #cbd5e1; }
+  .badge.sky { border-color: rgba(56,189,248,0.45); background: rgba(56,189,248,0.12); color: #bae6fd; }
+  .summary { margin: 0 0 12px; font-size: 12.5px; color: #cbd5e1; }
+  .grid4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+  .grid5 { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
+  .kpi { background: #0f172a; border: 1px solid #1e293b; border-radius: 10px; padding: 12px; }
+  .kpi.amber { border-color: rgba(245,158,11,0.45); background: rgba(120,53,15,0.16); }
+  .kpi.neg-box { border-color: rgba(244,63,94,0.42); background: rgba(136,19,55,0.15); }
+  .kpi.sky-box { border-color: rgba(56,189,248,0.42); background: rgba(12,74,110,0.18); }
+  .kpi.pos-box { border-color: rgba(16,214,156,0.42); background: rgba(6,78,59,0.18); }
+  .kpi .k { font-size: 11px; color: #94a3b8; font-weight: 600; }
+  .kpi .v { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 20px; font-weight: 800; color: #f8fafc; margin-top: 4px; }
+  .kpi .sub { font-size: 11px; color: #94a3b8; margin-top: 3px; font-family: 'JetBrains Mono', ui-monospace, monospace; }
+  .mini-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
+  .mini-grid > div { display: flex; align-items: center; justify-content: space-between; font-size: 11px; background: #080d16; border: 1px solid #1e293b; border-radius: 8px; padding: 6px 10px; }
+  .mini-grid span { color: #94a3b8; }
+  .mini-grid b { font-family: 'JetBrains Mono', ui-monospace, monospace; }
+  .diag-list { display: grid; gap: 8px; }
+  .diag-item { background: #080d16; border: 1px solid #1e293b; border-radius: 8px; padding: 9px 12px; }
+  .diag-k { font-size: 11px; font-weight: 700; color: #7dd3fc; margin-bottom: 2px; }
+  .diag-v { font-size: 12px; color: #e2e8f0; }
+  .tbl-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+  th { text-align: left; padding: 8px 8px; border-bottom: 1px solid #334155; color: #94a3b8; font-weight: 700; white-space: nowrap; background: #080d16; }
+  td { padding: 7px 8px; border-bottom: 1px solid #162033; white-space: nowrap; color: #e2e8f0; }
+  td.num, th.num { text-align: right; font-family: 'JetBrains Mono', ui-monospace, monospace; }
+  .pos { color: #34d399; }
+  .neg { color: #fb7185; }
+  .neu { color: #cbd5e1; }
+  .sky { color: #38bdf8; }
+  .amb { color: #fbbf24; }
+  @media (max-width: 820px) { .grid4, .grid5, .mini-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media print {
+    :root { color-scheme: light; }
+    body { background: #fff; color: #0f172a; }
+    .print-btn { display: none; }
+    .card, .kpi, .diag-item, .mini-grid > div { background: #fff !important; border-color: #cbd5e1 !important; color: #0f172a !important; }
+    h1, h2, .kpi .v, .diag-v, td { color: #0f172a !important; }
+    th { background: #f1f5f9 !important; color: #334155 !important; }
+    .pos { color: #047857 !important; }
+    .neg { color: #be123c !important; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>${escHtml(p.title)}</h1>
+      <div class="meta">생성: ${escHtml(p.exportedAtDisplay)} (${escHtml(p.timezone)}) · 총 ${p.core.count.toLocaleString()}건 · 수수료 ${p.feeRate}% · ${escHtml(unitLabel)}</div>
+    </div>
+    <button class="print-btn" onclick="window.print()">PDF / 인쇄</button>
+  </header>
+
+  <section class="card">
+    <div class="sec-hd">
+      <h2>핵심 성과 요약</h2>
+      <span class="badge">${escHtml(getCategoryLabel(p.category))}</span>
+    </div>
+    <div class="grid5">
+      <div class="kpi"><div class="k">${p.isDirectionOnly ? '순수 방향 적중률' : '승률'}</div><div class="v ${p.core.count ? (p.core.wr >= 50 ? 'pos' : 'neg') : ''}">${p.core.count ? `${p.core.wr.toFixed(1)}%` : '-'}</div><div class="sub">${p.core.wins}승 ${p.core.losses}패${p.core.liqs ? ` · 청산 ${p.core.liqs}` : ''}</div></div>
+      <div class="kpi"><div class="k">평균 수익률</div><div class="v ${pctClass(p.core.avgPct)}">${p.core.count ? fmtSigned(p.core.avgPct) : '-'}</div><div class="sub">합산 ${p.core.count ? fmtSigned(p.core.sumPct, 1) : '-'}</div></div>
+      <div class="kpi"><div class="k">복리 누적 수익률</div><div class="v ${pctClass(p.core.cumPct)}">${p.core.count ? fmtSigned(p.core.cumPct, 1) : '-'}</div><div class="sub">PF ${fmtPf(p.core.pf)}</div></div>
+      <div class="kpi"><div class="k">최대 낙폭 (MDD)</div><div class="v neg">${p.core.count ? `-${p.core.mddPct.toFixed(1)}%` : '-'}</div><div class="sub">최대손실 ${p.core.maxLoss != null ? fmtSigned(p.core.maxLoss, 1) : '-'}</div></div>
+      <div class="kpi"><div class="k">평균 수익 / 손실</div><div class="v" style="font-size:15px">${p.core.avgWin != null ? fmtSigned(p.core.avgWin, 1) : '-'} / ${p.core.avgLoss != null ? fmtSigned(p.core.avgLoss, 1) : '-'}</div><div class="sub">롱 ${p.longStats.count}건(${p.longStats.count ? `${p.longStats.wr.toFixed(0)}%` : '-'}) · 숏 ${p.shortStats.count}건(${p.shortStats.count ? `${p.shortStats.wr.toFixed(0)}%` : '-'})</div></div>
+    </div>
+  </section>
+
+  ${dirSection}
+  ${ovSection}
+  ${insightsSection}
+  ${setSection}
+  ${symSection}
+
+  <section class="card">
+    <div class="sec-hd"><h2>상세 거래 내역 (${p.rows.length.toLocaleString()}건)</h2></div>
+    <div class="tbl-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th class="num">#</th><th>구분</th><th class="num">일시</th><th>종목</th><th>TF</th><th>방향</th><th class="num">배율</th><th class="num">진입가</th><th class="num">청산/마감가</th><th class="num">${p.isDirectionOnly ? '1x수익(%)' : '수익률(%)'}</th><th class="num">1x변동(%)</th><th class="num">MAE</th><th class="num">MFE</th><th>사유</th><th>상태</th><th>메모</th>
+          </tr>
+        </thead>
+        <tbody>${tradeRowsHtml}</tbody>
+      </table>
+    </div>
+  </section>
+</div>
+</body>
+</html>`;
+}
+
+// ---------------------------------------------------------------------------
+// 2. Markdown 보고서 생성
+// ---------------------------------------------------------------------------
+function escMd(v: unknown): string {
+  return String(v ?? '').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
+}
+
+export function renderMarkdownReport(p: ReportPayload): string {
+  const lines: string[] = [];
+  lines.push(`# ${p.title}`);
+  lines.push('');
+  lines.push(`- 생성 일시: ${p.exportedAtDisplay} (${p.timezone})`);
+  lines.push(`- 구분: ${getCategoryLabel(p.category)} · 총 ${p.core.count}건 · 수수료 ${p.feeRate}%`);
+  lines.push('');
+  lines.push('## 핵심 성과 요약');
+  lines.push('| 항목 | 값 |');
+  lines.push('| --- | --- |');
+  lines.push(`| ${p.isDirectionOnly ? '순수 방향 적중률' : '승률'} | ${p.core.count ? `${p.core.wr.toFixed(1)}%` : '-'} (${p.core.wins}승 ${p.core.losses}패${p.core.liqs ? ` / 청산 ${p.core.liqs}` : ''}) |`);
+  lines.push(`| 평균 수익률 | ${p.core.count ? fmtSigned(p.core.avgPct) : '-'} |`);
+  lines.push(`| 복리 누적 수익률 | ${p.core.count ? fmtSigned(p.core.cumPct, 1) : '-'} |`);
+  lines.push(`| 합산 수익률 | ${p.core.count ? fmtSigned(p.core.sumPct, 1) : '-'} |`);
+  lines.push(`| 최대 낙폭 (MDD) | ${p.core.count ? `-${p.core.mddPct.toFixed(1)}%` : '-'} |`);
+  lines.push(`| 손익비 (PF) | ${fmtPf(p.core.pf)} |`);
+  lines.push(`| 평균 수익 / 손실 | ${p.core.avgWin != null ? fmtSigned(p.core.avgWin, 2) : '-'} / ${p.core.avgLoss != null ? fmtSigned(p.core.avgLoss, 2) : '-'} |`);
+  lines.push(`| 롱 / 숏 | 롱 ${p.longStats.count}건 (${p.longStats.count ? `${p.longStats.wr.toFixed(1)}%` : '-'}) · 숏 ${p.shortStats.count}건 (${p.shortStats.count ? `${p.shortStats.wr.toFixed(1)}%` : '-'}) |`);
+  lines.push('');
+
+  if (p.directionPlan) {
+    const d = p.directionPlan;
+    lines.push('## 봉판단 맞춤 추천 세팅 (Tab 현황)');
+    lines.push(`> ${d.summary}`);
+    lines.push('');
+    lines.push('| 지표 | 1배 가격 기준 | 추천 배율 기준 | 비고 |');
+    lines.push('| --- | --- | --- | --- |');
+    lines.push(`| 적정 레버리지 | - | **${d.recLev}x** | 안정 ${d.safeLev}x · 최대 ${d.maxLev}x |`);
+    lines.push(`| 손절 (SL) | -${d.sl1xPct.toFixed(2)}% | -${d.slLevPct.toFixed(1)}% | 1R |`);
+    lines.push(`| 1차 반익절 | +${d.partial1xPct.toFixed(2)}% | +${d.partialLevPct.toFixed(1)}% | ${d.partialRr}R |`);
+    lines.push(`| 최종 익절 (TP) | +${d.tp1xPct.toFixed(2)}% | +${d.tpLevPct.toFixed(1)}% | ${d.tpRr}R |`);
+    lines.push('');
+    lines.push(`- 손익분기 승률: ${d.breakEvenWr.toFixed(1)}% · 1x 기대값: ${fmtSigned(d.planExp1x)} · 예상 복리: ${fmtSigned(d.planCumAtRecLev, 1)} · 예상 MDD: -${d.planMddAtRecLev.toFixed(1)}%`);
+    lines.push('');
+  }
+
+  if (p.categoryOverview.length) {
+    lines.push('## 종류별 전체 현황');
+    lines.push('| 종류 | 건수 | 승률 | 평균 | 복리 누적 | 청산 |');
+    lines.push('| --- | ---: | ---: | ---: | ---: | ---: |');
+    for (const o of p.categoryOverview) {
+      lines.push(`| ${o.label} | ${o.count} | ${o.count ? `${o.wr.toFixed(1)}%` : '-'} | ${o.count ? fmtSigned(o.avgPct) : '-'} | ${o.count ? fmtSigned(o.cumPct, 1) : '-'} | ${o.liqs} |`);
+    }
+    lines.push('');
+  }
+
+  lines.push('## 5대 실력 진단 (` 키 분석)');
+  lines.push(`1. **반익절 O vs X**: ${p.partial.summary}`);
+  lines.push(`2. **1시간봉 vs 4시간봉**: ${p.timeframe.summary}`);
+  lines.push(`3. **최적 스탑로스 (SL)**: ${p.slOpt.summary}`);
+  lines.push(`4. **최적 반익절 %**: ${p.tpOpt.summary}`);
+  lines.push(`5. **MA200 추세 vs 역추세**: ${p.trend.summary}`);
+  lines.push('');
+
+  if (p.sets.length) {
+    lines.push(`## ${p.category === 'candle' || p.category === 'game' ? '세트 / 라운드별 현황' : '타임프레임별 현황'}`);
+    lines.push('| 구분 | 건수 | 전적 | 승률 | 평균 | 복리 누적 | MDD | 비고 |');
+    lines.push('| --- | ---: | --- | ---: | ---: | ---: | ---: | --- |');
+    for (const s of p.sets) {
+      lines.push(`| ${escMd(s.label)} | ${s.count} | ${s.wins}승 ${s.losses}패 | ${s.wr.toFixed(1)}% | ${fmtSigned(s.avgPct)} | ${fmtSigned(s.cumPct, 1)} | -${s.mddPct.toFixed(1)}% | ${escMd(s.note)} |`);
+    }
+    lines.push('');
+  }
+
+  lines.push(`## 상세 거래 내역 (${p.rows.length}건)`);
+  lines.push(`| # | 구분 | 일시 | 종목 | TF | 방향 | 배율 | 진입가 | 청산/마감가 | ${p.isDirectionOnly ? '1x수익(%)' : '수익률(%)'} | 1x변동(%) | 사유 | 상태 | 메모 |`);
+  lines.push('| ---: | --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | --- | --- | --- |');
+  for (const r of p.rows) {
+    const dp = p.isDirectionOnly ? r.rawPct : r.pct;
+    lines.push(`| ${r.idx} | ${escMd(r.categoryLabel)} | ${escMd(r.dateStr)} | ${escMd(r.symbol)} | ${escMd(r.tf)} | ${r.side} | ${p.isDirectionOnly ? '1x' : `${r.usedLev}x`} | ${fmtPrice(r.entry)} | ${fmtPrice(r.exit)} | ${fmtSigned(dp)} | ${fmtSigned(r.rawPct)} | ${escMd(r.reason)} | ${escMd(r.status)} | ${escMd(r.memo)} |`);
+  }
+  return lines.join('\n');
+}
+
+// ---------------------------------------------------------------------------
+// 3. CSV 보고서 생성 (상단 요약 + 하단 전체 내역, Excel UTF-8 BOM)
+// ---------------------------------------------------------------------------
+function escCsvCell(v: unknown): string {
+  const s = String(v ?? '');
+  // 수식 인젝션 방어: 숫자/음수 퍼센트 문자열이 아닌 텍스트가 =,+,-,@로 시작하면 앞에 ' 추가
+  const isNumeric = /^-?\d+(\.\d+)?%?$/.test(s.trim());
+  const safe = !isNumeric && /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+  return `"${safe.replace(/"/g, '""')}"`;
+}
+
+export function renderCsvReport(p: ReportPayload): string {
+  const out: string[][] = [];
+  out.push(['[보고서 정보]', p.title]);
+  out.push(['생성일시', p.exportedAtDisplay, '타임존', p.timezone, '수수료(%)', String(p.feeRate)]);
+  out.push([]);
+  out.push(['[핵심 성과 요약]']);
+  out.push(['총 건수', '승', '패', '청산', p.isDirectionOnly ? '방향적중률(%)' : '승률(%)', '평균수익(%)', '복리누적(%)', '합산(%)', 'MDD(%)', 'PF', '평균수익(%)', '평균손실(%)']);
+  out.push([
+    String(p.core.count),
+    String(p.core.wins),
+    String(p.core.losses),
+    String(p.core.liqs),
+    fmtNum(p.core.wr, 1),
+    fmtNum(p.core.avgPct, 2),
+    fmtNum(p.core.cumPct, 2),
+    fmtNum(p.core.sumPct, 2),
+    fmtNum(-p.core.mddPct, 2),
+    fmtPf(p.core.pf),
+    p.core.avgWin != null ? fmtNum(p.core.avgWin, 2) : '-',
+    p.core.avgLoss != null ? fmtNum(p.core.avgLoss, 2) : '-',
+  ]);
+
+  if (p.directionPlan) {
+    const d = p.directionPlan;
+    out.push([]);
+    out.push(['[봉판단 맞춤 추천 세팅 (Tab 현황)]']);
+    out.push(['추천레버리지', '안정배율', '최대배율', 'SL(1x%)', 'SL(추천배율%)', '반익절(1x%)', '반익절(추천배율%)', '반익R배수', '익절(1x%)', '익절(추천배율%)', '익절R배수', '손익분기승률(%)', '1x기대값(%)']);
+    out.push([
+      `${d.recLev}x`,
+      `${d.safeLev}x`,
+      `${d.maxLev}x`,
+      fmtNum(-d.sl1xPct, 2),
+      fmtNum(-d.slLevPct, 1),
+      fmtNum(d.partial1xPct, 2),
+      fmtNum(d.partialLevPct, 1),
+      `${d.partialRr}R`,
+      fmtNum(d.tp1xPct, 2),
+      fmtNum(d.tpLevPct, 1),
+      `${d.tpRr}R`,
+      fmtNum(d.breakEvenWr, 1),
+      fmtNum(d.planExp1x, 2),
+    ]);
+  }
+
+  out.push([]);
+  out.push(['[5대 실력 진단]']);
+  out.push(['1. 반익절 O vs X', p.partial.summary]);
+  out.push(['2. 1시간봉 vs 4시간봉', p.timeframe.summary]);
+  out.push(['3. 최적 스탑로스(SL)', p.slOpt.summary]);
+  out.push(['4. 최적 반익절 %', p.tpOpt.summary]);
+  out.push(['5. MA200 추세 vs 역추세', p.trend.summary]);
+
+  if (p.sets.length) {
+    out.push([]);
+    out.push(['[세트 / 구분별 현황]']);
+    out.push(['구분', '건수', '승', '패', '승률(%)', '평균(%)', '복리누적(%)', 'MDD(%)', '청산', '비고']);
+    for (const s of p.sets) {
+      out.push([
+        s.label,
+        String(s.count),
+        String(s.wins),
+        String(s.losses),
+        fmtNum(s.wr, 1),
+        fmtNum(s.avgPct, 2),
+        fmtNum(s.cumPct, 2),
+        fmtNum(-s.mddPct, 2),
+        String(s.liqs),
+        s.note,
+      ]);
+    }
+  }
+
+  out.push([]);
+  out.push(['[상세 거래 내역]']);
+  out.push([
+    '#',
+    '구분',
+    '일시',
+    '종목',
+    '타임프레임',
+    '방향',
+    '레버리지',
+    '진입가',
+    '청산/마감가',
+    p.isDirectionOnly ? '1x수익률(%)' : '수익률(%)',
+    '1x변동(%)',
+    'MAE(%)',
+    'MFE(%)',
+    '보유봉',
+    '사유',
+    '상태',
+    '메모',
+  ]);
+  for (const r of p.rows) {
+    const dp = p.isDirectionOnly ? r.rawPct : r.pct;
+    out.push([
+      String(r.idx),
+      r.categoryLabel,
+      r.dateStr,
+      r.symbol,
+      r.tf,
+      r.side,
+      p.isDirectionOnly ? '1' : String(r.usedLev),
+      r.entry != null ? String(r.entry) : '',
+      r.exit != null ? String(r.exit) : '',
+      fmtNum(dp, 2),
+      fmtNum(r.rawPct, 2),
+      r.maePct != null ? fmtNum(r.maePct, 2) : '',
+      r.mfePct != null ? fmtNum(r.mfePct, 2) : '',
+      r.barsHeld != null ? String(r.barsHeld) : '',
+      r.reason,
+      r.status,
+      r.memo,
+    ]);
+  }
+
+  return '\uFEFF' + out.map((row) => row.map(escCsvCell).join(',')).join('\n');
+}
+
+// ---------------------------------------------------------------------------
+// 4. JSON 보고서 생성 (현황 정리 + 거래 내역)
+// ---------------------------------------------------------------------------
+export function renderJsonReport(p: ReportPayload): string {
+  const obj = {
+    version: 1,
+    reportType: 'trading_category_report',
+    category: p.category,
+    title: p.title,
+    exportedAt: p.exportedAtIso,
+    timezone: p.timezone,
+    feeRate: p.feeRate,
+    refLev: p.refLev,
+    summary: {
+      core: p.core,
+      longStats: p.longStats,
+      shortStats: p.shortStats,
+      categoryOverview: p.categoryOverview,
+      sets: p.sets,
+      symbolBreakdown: p.symbolBreakdown,
+    },
+    directionPlan: p.directionPlan,
+    skillInsights: {
+      partial: p.partial,
+      timeframe: p.timeframe,
+      slOptimization: p.slOpt,
+      tpOptimization: p.tpOpt,
+      trend: p.trend,
+    },
+    trades: p.rows.map((r) => ({
+      idx: r.idx,
+      category: r.categoryLabel,
+      date: r.dateStr,
+      ts: r.ts,
+      symbol: r.symbol,
+      tf: r.tf,
+      side: r.side,
+      usedLev: p.isDirectionOnly ? 1 : r.usedLev,
+      entry: r.entry,
+      exit: r.exit,
+      pct: p.isDirectionOnly ? r.rawPct : r.pct,
+      rawPct: r.rawPct,
+      maePct: r.maePct,
+      mfePct: r.mfePct,
+      barsHeld: r.barsHeld,
+      reason: r.reason,
+      status: r.status,
+      liquidated: r.liquidated,
+      memo: r.memo,
+    })),
+  };
+  return JSON.stringify(obj, null, 2);
+}
+
+// ---------------------------------------------------------------------------
+// 브라우저 다운로드 트리거
+// ---------------------------------------------------------------------------
+export function downloadCategoryReport(
+  category: ExportCategory,
+  format: ExportFormat,
+  ctx: ReportContext,
+): {filename: string; count: number; title: string} {
+  const payload = buildReportPayload(category, ctx);
+  const dateTag = payload.exportedAtIso.slice(0, 10);
+  let content = '';
+  let mime = 'text/plain;charset=utf-8;';
+  let ext = format;
+
+  if (format === 'html') {
+    content = renderHtmlReport(payload);
+    mime = 'text/html;charset=utf-8;';
+  } else if (format === 'csv') {
+    content = renderCsvReport(payload);
+    mime = 'text/csv;charset=utf-8;';
+  } else if (format === 'md') {
+    content = renderMarkdownReport(payload);
+    mime = 'text/markdown;charset=utf-8;';
+  } else {
+    content = renderJsonReport(payload);
+    mime = 'application/json;charset=utf-8;';
+  }
+
+  const filename = `${payload.fileStem}_${dateTag}.${ext}`;
+  const blob = new Blob([content], {type: mime});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+  return {filename, count: payload.rows.length, title: payload.title};
+}
