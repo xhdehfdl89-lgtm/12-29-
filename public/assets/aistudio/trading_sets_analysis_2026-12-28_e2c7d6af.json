@@ -1,0 +1,94 @@
+{
+  "exportedAt": "2026-12-28T23:44:20.724Z",
+  "timezone": "LOCAL",
+  "feeRatePct": 0.05,
+  "summary": {
+    "randomSetSize": 10,
+    "liqFloorPct": -70,
+    "tfRecent200NoLiq": {
+      "h1": {
+        "tf": "1h",
+        "trades": 0,
+        "wins": 0,
+        "losses": 0,
+        "winRatePct": 0,
+        "sumPct": 0,
+        "avgPct": 0,
+        "cumPct": 0
+      },
+      "h4": {
+        "tf": "4h",
+        "trades": 2,
+        "wins": 0,
+        "losses": 2,
+        "winRatePct": 0,
+        "sumPct": -15,
+        "avgPct": -7.5,
+        "cumPct": -14.5
+      }
+    },
+    "counts": {
+      "completedRandomSets": 0,
+      "totalRandomSets": 1,
+      "liquidatedSets": 0,
+      "randomTrades": 2,
+      "reviewTrades": 0,
+      "realTrades": 0
+    }
+  },
+  "randomGameSets": [
+    {
+      "set": "1판",
+      "status": "진행중",
+      "range": "#1~#2",
+      "count": 2,
+      "wins": 0,
+      "losses": 2,
+      "winRatePct": 0,
+      "sumPct": -15,
+      "avgPct": -7.5,
+      "cumPct": -14.5,
+      "finalBalWon": 85500,
+      "optLev": {
+        "lev": 0,
+        "returnPct": 0,
+        "mddPct": 0
+      },
+      "trades": [
+        {
+          "n": 1,
+          "dt": "2018-06-12 21:00",
+          "sym": "BNBUSDT",
+          "tf": "4h",
+          "side": "LONG",
+          "lev": 5,
+          "entry": 15.77,
+          "exit": 15.628,
+          "pct": -5,
+          "reason": "초기손절",
+          "bars": 2,
+          "pnlWon": -5000,
+          "maePct": -5.77,
+          "sl": 15.628
+        },
+        {
+          "n": 2,
+          "dt": "2021-06-12 13:00",
+          "sym": "SOLUSDT",
+          "tf": "4h",
+          "side": "LONG",
+          "lev": 5,
+          "entry": 36.071,
+          "exit": 35.3853,
+          "pct": -10,
+          "reason": "초기손절",
+          "bars": 2,
+          "pnlWon": -9500,
+          "maePct": -2.9,
+          "sl": 35.3853
+        }
+      ]
+    }
+  ],
+  "liquidatedSets": []
+}
