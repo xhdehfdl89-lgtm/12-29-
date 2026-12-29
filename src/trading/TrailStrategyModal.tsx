@@ -367,11 +367,15 @@ export const TrailStrategyModal: React.FC<TrailStrategyModalProps> = ({
                         type="button"
                         onClick={() => onApplyPreset(pr)}
                         className={`text-left rounded-xl border p-4 transition-colors cursor-pointer ${
+                          pr.id === "btc_opt" ? "sm:col-span-2 " : ""
+                        }${
                           isActive
                             ? "border-emerald-400/75 bg-emerald-500/12"
                             : isQueued
                               ? "border-amber-400/70 bg-amber-500/10"
-                              : "border-slate-800 bg-[#0f1624] hover:border-slate-600 hover:bg-[#141d2e]"
+                              : pr.id === "btc_opt"
+                                ? "border-sky-400/45 bg-sky-500/[0.08] hover:border-sky-400/75 hover:bg-sky-500/[0.13]"
+                                : "border-slate-800 bg-[#0f1624] hover:border-slate-600 hover:bg-[#141d2e]"
                         }`}
                       >
                         <div className="flex items-baseline justify-between gap-2">
@@ -775,8 +779,12 @@ export const TrailStrategyModal: React.FC<TrailStrategyModalProps> = ({
 
                 {/* Optional time-based partial take-profit */}
                 <NumberRow
-                  label="시간 제한 반익절"
-                  hint="몇 봉이 지나도 목표에 못 닿으면 종가에서 미리 절반을 덜어냅니다. 0이면 사용하지 않습니다."
+                  label={halfPct === 0 ? "시간 제한 보호" : "시간 제한 반익절"}
+                  hint={
+                    halfPct === 0
+                      ? "몇 봉이 지나도 목표에 못 닿으면 수익 중일 때 보호 추적을 미리 시작합니다. 0이면 사용하지 않습니다."
+                      : "몇 봉이 지나도 목표에 못 닿으면 종가에서 미리 덜어냅니다. 0이면 사용하지 않습니다."
+                  }
                   value={draft.timeHalf}
                   unit="봉"
                   min={0}
