@@ -88,6 +88,7 @@ interface RpsMatchBannerProps {
   onCopied?: (msg: string) => void;
   manualTrigger?: {mode: RpsMode; seq: number} | null;
   onOpenChange?: (open: boolean) => void;
+  suppressed?: boolean;
 }
 
 async function copyTextSafe(text: string): Promise<boolean> {
@@ -124,6 +125,7 @@ export function RpsMatchWatcherModal({
   onCopied,
   manualTrigger,
   onOpenChange,
+  suppressed = false,
 }: RpsMatchBannerProps) {
   const prevGameLenRef = useRef<number | null>(null);
   const prevCandleLenRef = useRef<number | null>(null);
@@ -192,9 +194,10 @@ export function RpsMatchWatcherModal({
 
   // Keyboard shortcuts while result panel is open (capture phase blocks background chart handlers)
   useEffect(() => {
-    if (!openSummary) return;
+    if (!openSummary || suppressed) return;
     openedAtRef.current = performance.now();
     const onKey = (e: KeyboardEvent) => {
+      if (document.querySelector('[role="dialog"]')) return;
       const target = e.target as HTMLElement | null;
       const isEditable = !!(
         target &&
@@ -230,7 +233,7 @@ export function RpsMatchWatcherModal({
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [openSummary]);
+  }, [openSummary, suppressed]);
 
   const totalAll = useMemo(() => {
     return (

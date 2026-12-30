@@ -112,6 +112,8 @@ export function FloatingResultFrame({
     startH: number;
     parentW: number;
     parentH: number;
+    scaleX: number;
+    scaleY: number;
   } | null>(null);
 
   // Sync changes made on the other result card (single vs 3-round)
@@ -124,32 +126,41 @@ export function FloatingResultFrame({
     return () => window.removeEventListener(SYNC_EVENT, onSync);
   }, []);
 
-  // Re-clamp inside container when window resizes
-  useEffect(() => {
-    const clampToParent = () => {
-      const el = cardRef.current;
-      const parent = el?.offsetParent as HTMLElement | null;
-      if (!el || !parent) return;
-      const cur = layoutRef.current;
-      if (cur.x === null && cur.y === null && cur.height === null) return;
-      const pw = parent.clientWidth;
-      const ph = parent.clientHeight;
-      const maxW = Math.max(MIN_W, Math.min(MAX_W, pw - 16));
-      const nw = clamp(cur.width, MIN_W, maxW);
-      const rect = el.getBoundingClientRect();
-      const nh = cur.height != null ? clamp(cur.height, MIN_H, Math.max(MIN_H, ph - 16)) : null;
-      const renderedH = nh ?? rect.height;
-      const nx = cur.x != null ? clamp(cur.x, 8, Math.max(8, pw - nw - 8)) : null;
-      const ny = cur.y != null ? clamp(cur.y, 8, Math.max(8, ph - Math.min(renderedH, ph - 16) - 8)) : null;
-      if (nx !== cur.x || ny !== cur.y || nw !== cur.width || nh !== cur.height) {
-        const next = {...cur, x: nx, y: ny, width: nw, height: nh};
-        setLayout(next);
-        persistLayout(next);
-      }
-    };
-    window.addEventListener('resize', clampToParent);
-    return () => window.removeEventListener('resize', clampToParent);
+  const clampToParent = useCallback(() => {
+    if (dragStateRef.current) return;
+    const el = cardRef.current;
+    const parent = el?.offsetParent as HTMLElement | null;
+    if (!el || !parent) return;
+    const cur = layoutRef.current;
+    const pw = parent.clientWidth;
+    const ph = parent.clientHeight;
+    if (pw <= 0 || ph <= 0) return;
+
+    const maxW = Math.max(MIN_W, Math.min(MAX_W, pw - 16));
+    const nw = clamp(cur.width, MIN_W, maxW);
+    const maxH = Math.max(MIN_H, ph - 16);
+    const nh = cur.height != null ? clamp(cur.height, MIN_H, maxH) : null;
+    const renderedH = nh ?? (el.offsetHeight || MIN_H);
+    const nx = cur.x != null ? clamp(cur.x, 6, Math.max(6, pw - nw - 6)) : null;
+    const ny =
+      cur.y != null ? clamp(cur.y, 6, Math.max(6, ph - Math.min(renderedH, ph - 12) - 6)) : null;
+
+    if (nx !== cur.x || ny !== cur.y || nw !== cur.width || nh !== cur.height) {
+      const next = {...cur, x: nx, y: ny, width: nw, height: nh};
+      setLayout(next);
+      persistLayout(next);
+    }
   }, []);
+
+  // Re-clamp inside container when window resizes or scale changes
+  useEffect(() => {
+    const rafId = window.requestAnimationFrame(clampToParent);
+    window.addEventListener('resize', clampToParent);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', clampToParent);
+    };
+  }, [clampToParent, layout.scale]);
 
   const commitLayout = useCallback((next: FloatingCardLayout) => {
     setLayout(next);
@@ -169,50 +180,66 @@ export function FloatingResultFrame({
       e.preventDefault();
       e.stopPropagation();
 
-      const pRect = parent.getBoundingClientRect();
       const cRect = el.getBoundingClientRect();
+      const baseW = el.offsetWidth || cRect.width || MIN_W;
+      const baseH = el.offsetHeight || cRect.height || MIN_H;
+      const scaleX = baseW > 0 && cRect.width > 0 ? cRect.width / baseW : 1;
+      const scaleY = baseH > 0 && cRect.height > 0 ? cRect.height / baseH : 1;
 
       dragStateRef.current = {
         mode,
         startPointerX: e.clientX,
         startPointerY: e.clientY,
-        startLeft: cRect.left - pRect.left,
-        startTop: cRect.top - pRect.top,
-        startW: cRect.width,
-        startH: cRect.height,
+        startLeft: el.offsetLeft,
+        startTop: el.offsetTop,
+        startW: baseW,
+        startH: baseH,
         parentW: parent.clientWidth,
         parentH: parent.clientHeight,
+        scaleX,
+        scaleY,
       };
 
       const onMove = (me: PointerEvent) => {
         const ds = dragStateRef.current;
         if (!ds) return;
-        const dx = me.clientX - ds.startPointerX;
-        const dy = me.clientY - ds.startPointerY;
+        const dx = (me.clientX - ds.startPointerX) / ds.scaleX;
+        const dy = (me.clientY - ds.startPointerY) / ds.scaleY;
         const cur = layoutRef.current;
 
         if (ds.mode === 'move') {
           const nx = clamp(ds.startLeft + dx, 6, Math.max(6, ds.parentW - ds.startW - 6));
-          const ny = clamp(ds.startTop + dy, 6, Math.max(6, ds.parentH - Math.min(ds.startH, ds.parentH - 12) - 6));
+          const ny = clamp(
+            ds.startTop + dy,
+            6,
+            Math.max(6, ds.parentH - Math.min(ds.startH, ds.parentH - 12) - 6),
+          );
           setLayout({...cur, x: Math.round(nx), y: Math.round(ny)});
           return;
         }
 
         const maxW = Math.max(MIN_W, Math.min(MAX_W, ds.parentW - 12));
         const maxH = Math.max(MIN_H, ds.parentH - 12);
-        const nh = clamp(Math.round(ds.startH + dy), MIN_H, maxH);
+        const ny = clamp(ds.startTop, 6, Math.max(6, ds.parentH - MIN_H - 6));
+        const nh = clamp(Math.round(ds.startH + dy), MIN_H, Math.max(MIN_H, Math.min(maxH, ds.parentH - ny - 6)));
 
         if (ds.mode === 'resize-br') {
-          const nw = clamp(Math.round(ds.startW + dx), MIN_W, Math.min(maxW, ds.parentW - ds.startLeft - 6));
-          const nx = clamp(ds.startLeft, 6, Math.max(6, ds.parentW - nw - 6));
-          const ny = clamp(ds.startTop, 6, Math.max(6, ds.parentH - nh - 6));
+          const nx = clamp(ds.startLeft, 6, Math.max(6, ds.parentW - MIN_W - 6));
+          const nw = clamp(
+            Math.round(ds.startW + dx),
+            MIN_W,
+            Math.max(MIN_W, Math.min(maxW, ds.parentW - nx - 6)),
+          );
           setLayout({...cur, x: Math.round(nx), y: Math.round(ny), width: nw, height: nh});
         } else {
           // resize-bl keeps right edge anchored
-          const rightEdge = ds.startLeft + ds.startW;
-          const nw = clamp(Math.round(ds.startW - dx), MIN_W, Math.min(maxW, rightEdge - 6));
-          const nx = clamp(rightEdge - nw, 6, Math.max(6, ds.parentW - nw - 6));
-          const ny = clamp(ds.startTop, 6, Math.max(6, ds.parentH - nh - 6));
+          const rightEdge = clamp(ds.startLeft + ds.startW, MIN_W + 6, Math.max(MIN_W + 6, ds.parentW - 6));
+          const nw = clamp(
+            Math.round(ds.startW - dx),
+            MIN_W,
+            Math.max(MIN_W, Math.min(maxW, rightEdge - 6)),
+          );
+          const nx = Math.max(6, rightEdge - nw);
           setLayout({...cur, x: Math.round(nx), y: Math.round(ny), width: nw, height: nh});
         }
       };
@@ -237,14 +264,21 @@ export function FloatingResultFrame({
   const handleScaleDelta = (delta: number) => {
     const cur = layoutRef.current;
     const nextScale = clamp(Math.round((cur.scale + delta) * 100) / 100, MIN_SCALE, MAX_SCALE);
-    const parent = cardRef.current?.offsetParent as HTMLElement | null;
-    // Grow/shrink width gently alongside zoom so zoomed cards feel naturally roomy
+    const el = cardRef.current;
+    const parent = el?.offsetParent as HTMLElement | null;
     const ratio = nextScale / (cur.scale || 1);
     const maxW = parent ? Math.max(MIN_W, Math.min(MAX_W, parent.clientWidth - 16)) : MAX_W;
     const nextW = clamp(Math.round(cur.width * ratio), MIN_W, maxW);
+    const maxH = parent ? Math.max(MIN_H, parent.clientHeight - 16) : 1200;
+    const nextH = cur.height != null ? clamp(Math.round(cur.height * ratio), MIN_H, maxH) : null;
+    const estH = nextH ?? Math.round((el?.offsetHeight || MIN_H) * ratio);
     const nextX =
       cur.x != null && parent ? clamp(cur.x, 6, Math.max(6, parent.clientWidth - nextW - 6)) : cur.x;
-    commitLayout({...cur, scale: nextScale, width: nextW, x: nextX});
+    const nextY =
+      cur.y != null && parent
+        ? clamp(cur.y, 6, Math.max(6, parent.clientHeight - Math.min(estH, parent.clientHeight - 12) - 6))
+        : cur.y;
+    commitLayout({...cur, scale: nextScale, width: nextW, height: nextH, x: nextX, y: nextY});
   };
 
   const handleReset = () => {

@@ -1,4 +1,4 @@
-import {useMemo, useState} from 'react';
+import {useEffect, useMemo, useState} from 'react';
 import {
   Check,
   Copy,
@@ -146,13 +146,17 @@ export function AiPromptPanel({
     });
   }, [open, previewTopic, cat, ctx, maxTrades, tone, userNote]);
 
-  if (!open) return null;
-
-  const eb = payload?.exitBreakdown;
-  const totalInCat = counts[cat];
-
   const rpsMode: 'game' | 'candle' = cat === 'candle' ? 'candle' : 'game';
   const rpsStats = useMemo(() => {
+    if (!open) {
+      return {
+        n: 0,
+        completed: 0,
+        mw: 0,
+        ml: 0,
+        curDots: ['empty', 'empty', 'empty'] as const,
+      };
+    }
     const list = rpsMode === 'candle' ? ctx.candleTrades || [] : ctx.gameTrades || [];
     const n = list.length;
     const completed = Math.floor(n / 3);
@@ -175,7 +179,26 @@ export function AiPromptPanel({
       return v >= 0 && !it.liquidated ? ('win' as const) : ('loss' as const);
     });
     return {n, completed, mw, ml, curDots};
-  }, [rpsMode, ctx.candleTrades, ctx.gameTrades]);
+  }, [open, rpsMode, ctx.candleTrades, ctx.gameTrades]);
+
+  useEffect(() => {
+    if (!open || !previewTopic) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        setPreviewTopic(null);
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [open, previewTopic]);
+
+  if (!open) return null;
+
+  const eb = payload?.exitBreakdown;
+  const totalInCat = counts[cat];
 
   const handleCopy = async (topicId: AiPromptTopicId, label: string) => {
     const res = buildAiPromptText(topicId, cat, ctx, {
@@ -492,6 +515,9 @@ export function AiPromptPanel({
           onClick={() => setPreviewTopic(null)}
         >
           <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="AI 질문 미리보기"
             className="flex max-h-[82vh] w-full max-w-2xl flex-col rounded-xl border border-white/[0.12] bg-[#0b0f17] modal-card-obsidian overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
