@@ -8,6 +8,68 @@ import {
 } from 'react';
 import {Minus, Plus, RotateCcw} from 'lucide-react';
 
+function ScaledSlot({
+  scale,
+  className,
+  children,
+}: {
+  scale: number;
+  className: string;
+  children: ReactNode;
+}) {
+  const innerRef = useRef<HTMLDivElement | null>(null);
+  const [innerHeight, setInnerHeight] = useState<number | null>(null);
+  const safeScale = Number.isFinite(scale) && scale > 0 ? scale : 1;
+  const isDefault = Math.abs(safeScale - 1) < 0.005;
+
+  useEffect(() => {
+    if (isDefault) {
+      setInnerHeight(null);
+      return;
+    }
+    const el = innerRef.current;
+    if (!el) return;
+    const measure = () => {
+      const h = el.offsetHeight;
+      if (h > 0) setInnerHeight(h);
+    };
+    measure();
+    if (typeof ResizeObserver === 'function') {
+      const ro = new ResizeObserver(measure);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+  }, [isDefault, safeScale]);
+
+  if (isDefault) {
+    return <div className={className}>{children}</div>;
+  }
+
+  return (
+    <div className={className}>
+      <div
+        className="relative w-full overflow-hidden"
+        style={{
+          height: innerHeight != null ? `${Math.ceil(innerHeight * safeScale)}px` : undefined,
+        }}
+      >
+        <div
+          ref={innerRef}
+          style={{
+            width: `${100 / safeScale}%`,
+            transform: `scale(${safeScale})`,
+            transformOrigin: 'top left',
+          }}
+        >
+          {children}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export interface FloatingCardLayout {
   x: number | null;
   y: number | null;
@@ -371,21 +433,21 @@ export function FloatingResultFrame({
         </div>
       </div>
 
-      {/* Scalable Body */}
-      <div
-        className="flex-1 min-h-0 overflow-y-auto px-3 py-3"
-        style={{zoom: layout.scale}}
+      {/* Scalable Body (cross-browser transform scale) */}
+      <ScaledSlot
+        scale={layout.scale}
+        className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-3 py-3"
       >
         {body}
-      </div>
+      </ScaledSlot>
 
-      {/* Sticky Footer */}
-      <div
+      {/* Sticky Footer (cross-browser transform scale) */}
+      <ScaledSlot
+        scale={Math.min(1.15, Math.max(0.9, layout.scale))}
         className="relative border-t border-white/[0.08] bg-[#070a10] p-3"
-        style={{zoom: Math.min(1.15, Math.max(0.9, layout.scale))}}
       >
         {footer}
-      </div>
+      </ScaledSlot>
 
       {/* Corner Resize Handles (Bottom-Left & Bottom-Right) */}
       <div

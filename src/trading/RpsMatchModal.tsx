@@ -1,6 +1,6 @@
 import {useEffect, useMemo, useRef, useState} from 'react';
 import {Check, Copy, Play, Sparkles, Trophy, X} from 'lucide-react';
-import {type TradeLike} from './skillInsights';
+import {resolveTradeResult, type TradeLike} from './skillInsights';
 import {type ReportContext} from './reportExporter';
 import {buildAiPromptText} from './aiPromptBuilder';
 import {FloatingResultFrame} from './FloatingResultFrame';
@@ -36,8 +36,8 @@ export function computeRpsMatch(
   for (let m = 0; m < totalMatches; m++) {
     const chunk = trades.slice(m * 3, m * 3 + 3);
     const w = chunk.reduce((acc, it) => {
-      const p = mode === 'candle' ? Number(it.rawPct ?? it.pct) || 0 : Number(it.pct) || 0;
-      return acc + (p >= 0 && !it.liquidated ? 1 : 0);
+      const res = resolveTradeResult(it, mode);
+      return acc + (res.won ? 1 : 0);
     }, 0);
     if (w >= 2) matchWins += 1;
     else matchLosses += 1;
@@ -53,10 +53,10 @@ export function computeRpsMatch(
   let eq = 1;
   let sum = 0;
   for (const it of items) {
-    const p = mode === 'candle' ? Number(it.rawPct ?? it.pct) || 0 : Number(it.pct) || 0;
-    sum += p;
-    eq = Math.max(0, eq * (1 + p / 100));
-    if (p >= 0 && !it.liquidated) wins += 1;
+    const res = resolveTradeResult(it, mode);
+    sum += res.pct;
+    eq = Math.max(0, eq * (1 + res.pct / 100));
+    if (res.won) wins += 1;
     else losses += 1;
   }
 
@@ -328,11 +328,9 @@ export function RpsMatchWatcherModal({
           {/* 3-Round RPS Cards */}
           <div className="grid grid-cols-3 gap-1.5">
             {openSummary.items.map((it, i) => {
-              const p =
-                openSummary.mode === 'candle'
-                  ? Number(it.rawPct ?? it.pct) || 0
-                  : Number(it.pct) || 0;
-              const won = p >= 0 && !it.liquidated;
+              const res = resolveTradeResult(it, openSummary.mode);
+              const p = res.pct;
+              const won = res.won;
               const sideTxt = String(it.side || '').toUpperCase() === 'SHORT' ? '↓ 숏' : '↑ 롱';
               return (
                 <div
@@ -357,6 +355,7 @@ export function RpsMatchWatcherModal({
                   </div>
                   <div className="text-[9px] text-slate-400 truncate">
                     {sideTxt} · {String(it.tf || '').toUpperCase()}
+                    {res.liquidated ? ' · 청산' : ''}
                   </div>
                 </div>
               );

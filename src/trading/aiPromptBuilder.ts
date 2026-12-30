@@ -302,7 +302,7 @@ interface ChartistStats {
 
 function computeChartistStats(p: ReportPayload): ChartistStats {
   const rows = p.rows;
-  const vals = rows.map((r) => (p.isDirectionOnly ? r.rawPct : r.pct));
+  const vals = rows.map((r) => r.effectivePct);
 
   let curW = 0;
   let curL = 0;
@@ -332,25 +332,26 @@ function computeChartistStats(p: ReportPayload): ChartistStats {
   const lossMae: number[] = [];
   const lossMfe: number[] = [];
 
-  const followVals: number[] = [];
-  const counterVals: number[] = [];
-  const comboMap = new Map<string, number[]>();
-  const trailMap = new Map<string, number[]>();
+  const followItems: {v: number; won: boolean}[] = [];
+  const counterItems: {v: number; won: boolean}[] = [];
+  const comboMap = new Map<string, {v: number; won: boolean}[]>();
+  const trailMap = new Map<string, {v: number; won: boolean}[]>();
 
   for (let i = 0; i < rows.length; i++) {
     const r = rows[i];
     const v = vals[i];
-    const lev = p.isDirectionOnly ? 1 : r.usedLev;
+    const w = r.won;
+    const lev = r.isDirectionOnlyRow ? 1 : r.usedLev;
     feeEstSumPct += p.feeRate * 2 * lev;
 
-    if (v > 0) {
+    if (w) {
       curW += 1;
       curL = 0;
       if (curW > maxWinStreak) maxWinStreak = curW;
       if (r.barsHeld != null) winBars.push(r.barsHeld);
       if (r.maePct != null) winMae.push(Math.abs(r.maePct));
       if (r.mfePct != null) winMfe.push(Math.abs(r.mfePct));
-    } else if (v < 0) {
+    } else {
       curL += 1;
       curW = 0;
       if (curL > maxLossStreak) maxLossStreak = curL;
@@ -358,27 +359,24 @@ function computeChartistStats(p: ReportPayload): ChartistStats {
       if (r.maePct != null) lossMae.push(Math.abs(r.maePct));
       if (r.mfePct != null) lossMfe.push(Math.abs(r.mfePct));
       if (r.mfePct != null && r.mfePct >= 0.8) mfePositiveButLostCount += 1;
-    } else {
-      curW = 0;
-      curL = 0;
     }
 
-    if (r.trendAlign === 'follow') followVals.push(v);
-    if (r.trendAlign === 'counter') counterVals.push(v);
+    if (r.trendAlign === 'follow') followItems.push({v, won: w});
+    if (r.trendAlign === 'counter') counterItems.push({v, won: w});
 
     const comboKey = `${r.symbol}·${r.tf}·${r.side}`;
     if (!comboMap.has(comboKey)) comboMap.set(comboKey, []);
-    comboMap.get(comboKey)!.push(v);
+    comboMap.get(comboKey)!.push({v, won: w});
 
     if (r.trailPresetName) {
       if (!trailMap.has(r.trailPresetName)) trailMap.set(r.trailPresetName, []);
-      trailMap.get(r.trailPresetName)!.push(v);
+      trailMap.get(r.trailPresetName)!.push({v, won: w});
     }
 
     if (i > 0) {
-      if (vals[i - 1] < 0) {
+      if (!rows[i - 1].won) {
         afterLossCount += 1;
-        if (v > 0) afterLossWins += 1;
+        if (w) afterLossWins += 1;
         afterLossSum += v;
         afterLossLevSum += lev;
         if (r.trendAlign) {
@@ -418,8 +416,8 @@ function computeChartistStats(p: ReportPayload): ChartistStats {
 
   const comboEntries = [...comboMap.entries()]
     .map(([k, list]) => {
-      const w = list.filter((x) => x > 0).length;
-      const sum = list.reduce((s, x) => s + x, 0);
+      const w = list.filter((x) => x.won).length;
+      const sum = list.reduce((s, x) => s + x.v, 0);
       return {k, n: list.length, wr: (w / list.length) * 100, avg: sum / list.length, sum};
     })
     .filter((x) => x.n >= 2)
@@ -435,8 +433,8 @@ function computeChartistStats(p: ReportPayload): ChartistStats {
 
   const trailSummaries = [...trailMap.entries()]
     .map(([name, list]) => {
-      const w = list.filter((x) => x > 0).length;
-      const sum = list.reduce((s, x) => s + x, 0);
+      const w = list.filter((x) => x.won).length;
+      const sum = list.reduce((s, x) => s + x.v, 0);
       return `${name}: ${list.length}건, 승률 ${((w / list.length) * 100).toFixed(0)}%, 평균 ${fmtSigned(sum / list.length)}, 합산 ${fmtSigned(sum, 1)}`;
     })
     .slice(0, 6);
@@ -468,12 +466,16 @@ function computeChartistStats(p: ReportPayload): ChartistStats {
     winMfeP75: quantile(winMfe, 0.75),
     lossMaeP50: quantile(lossMae, 0.5),
     lossMfeP50: quantile(lossMfe, 0.5),
-    followCount: followVals.length,
-    followWr: followVals.length ? (followVals.filter((x) => x > 0).length / followVals.length) * 100 : null,
-    followAvg: avg(followVals),
-    counterCount: counterVals.length,
-    counterWr: counterVals.length ? (counterVals.filter((x) => x > 0).length / counterVals.length) * 100 : null,
-    counterAvg: avg(counterVals),
+    followCount: followItems.length,
+    followWr: followItems.length
+      ? (followItems.filter((x) => x.won).length / followItems.length) * 100
+      : null,
+    followAvg: avg(followItems.map((x) => x.v)),
+    counterCount: counterItems.length,
+    counterWr: counterItems.length
+      ? (counterItems.filter((x) => x.won).length / counterItems.length) * 100
+      : null,
+    counterAvg: avg(counterItems.map((x) => x.v)),
     comboSummaries,
     trailSummaries,
   };
@@ -818,7 +820,7 @@ function buildCompactDataBlock(p: ReportPayload, maxTrades: number | 'all'): str
   );
   lines.push('#|구분|일시|종목|TF|방향|배율|수익%|1x%|청산유형|반익|1차%|2차%|미반익%|MAE|MFE|봉|초기SL|TP|트레일링|추세|사유|메모');
   for (const r of rows) {
-    const dp = p.isDirectionOnly ? r.rawPct : r.pct;
+    const dp = r.effectivePct;
     const halfFlag = r.halfDone === true ? 'O' : r.halfDone === false ? 'X' : '-';
     const trendStr = r.trendAlign === 'follow' ? '추세' : r.trendAlign === 'counter' ? '역추세' : '-';
     const cleanMemo = r.memo ? r.memo.replace(/[|\r\n]+/g, ' ').slice(0, 40) : '';
@@ -831,7 +833,7 @@ function buildCompactDataBlock(p: ReportPayload, maxTrades: number | 'all'): str
         r.symbol,
         r.tf,
         r.side,
-        p.isDirectionOnly ? '1x' : `${r.usedLev}x`,
+        r.isDirectionOnlyRow ? '1x' : `${r.usedLev}x`,
         fmtSigned(dp),
         fmtSigned(r.rawPct),
         r.exitType,

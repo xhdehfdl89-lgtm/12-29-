@@ -253,7 +253,10 @@ export function SkillInsightsPanel({
   }, [source, gameTrades, candleTrades, realTrades, virtualTrades]);
 
   const partial = useMemo(() => computePartialAnalysis(activeTrades), [activeTrades]);
-  const tf = useMemo(() => computeTimeframeAnalysis(activeTrades), [activeTrades]);
+  const tf = useMemo(
+    () => computeTimeframeAnalysis(activeTrades, source),
+    [activeTrades, source],
+  );
   const sl = useMemo(
     () => computeSlOptimization(activeTrades, slLev, feeRate),
     [activeTrades, slLev, feeRate],
@@ -262,7 +265,10 @@ export function SkillInsightsPanel({
     () => computeTpOptimization(activeTrades, slLev, feeRate),
     [activeTrades, slLev, feeRate],
   );
-  const trend = useMemo(() => computeTrendAnalysis(activeTrades), [activeTrades]);
+  const trend = useMemo(
+    () => computeTrendAnalysis(activeTrades, source),
+    [activeTrades, source],
+  );
 
   const activeSlCand = useMemo(() => {
     if (selectedSlIdx != null && sl.candidates[selectedSlIdx]) {

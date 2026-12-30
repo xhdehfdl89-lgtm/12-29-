@@ -1,6 +1,7 @@
 import {
   type CoreStats,
   type DirectionPlan,
+  type InsightSourceId,
   type PartialAnalysis,
   type SlOptimization,
   type TimeframeAnalysis,
@@ -14,7 +15,8 @@ import {
   computeTimeframeAnalysis,
   computeTpOptimization,
   computeTrendAnalysis,
-  isLiquidatedTrade,
+  isLiquidatedReason,
+  resolveTradeResult,
 } from './skillInsights';
 
 export type ExportCategory = 'candle' | 'real' | 'game' | 'all';
@@ -65,6 +67,10 @@ export interface NormalizedRow {
   exit: number | null;
   pct: number;
   rawPct: number;
+  effectivePct: number;
+  won: boolean;
+  isCandleTrailing: boolean;
+  isDirectionOnlyRow: boolean;
   reason: string;
   exitType: ExitTypeLabel;
   status: string;
@@ -268,7 +274,7 @@ function classifyExitType(
   liquidated: boolean,
   pct: number,
 ): ExitTypeLabel {
-  if (liquidated || reason.includes('강제청산') || reason.includes('청산(')) {
+  if (liquidated || isLiquidatedReason(reason)) {
     return '청산';
   }
   if (halfDone || reason.includes('반익')) {
@@ -288,10 +294,7 @@ function classifyExitType(
   return '보합/수동';
 }
 
-function buildExitBreakdown(
-  rows: NormalizedRow[],
-  useRawPct: boolean,
-): ExitBreakdown {
+function buildExitBreakdown(rows: NormalizedRow[]): ExitBreakdown {
   const order: ExitTypeLabel[] = [
     '반익+익절',
     '반익반본',
@@ -319,7 +322,7 @@ function buildExitBreakdown(
   let pairedNoHalfLiqCount = 0;
 
   for (const r of rows) {
-    const val = useRawPct ? r.rawPct : r.pct;
+    const val = r.effectivePct;
     const b = buckets.get(r.exitType)!;
     b.count += 1;
     b.sum += val;
@@ -351,11 +354,16 @@ function buildExitBreakdown(
         break;
     }
 
-    if (!useRawPct && r.noHalfPct != null) {
+    if (!r.isDirectionOnlyRow && r.noHalfPct != null) {
+      const noLiq =
+        !!r.noHalfLiq ||
+        r.noHalfPct <= -99.9 ||
+        isLiquidatedReason(r.noHalfReason);
+      const effNoHalf = noLiq ? -100 : Math.max(-100, r.noHalfPct);
       pairedNoHalfCount += 1;
-      pairedHalfSum += r.pct;
-      pairedNoHalfSum += r.noHalfPct;
-      if (r.noHalfLiq) pairedNoHalfLiqCount += 1;
+      pairedHalfSum += r.effectivePct;
+      pairedNoHalfSum += effNoHalf;
+      if (noLiq) pairedNoHalfLiqCount += 1;
     }
   }
 
@@ -400,8 +408,11 @@ function normalizeTrade(
   categoryLabel: string,
   tz: string,
   fallbackLev: number,
-  statusOverride?: string,
+  opts?: string | {statusOverride?: string; isCandle?: boolean},
 ): NormalizedRow {
+  const statusOverride =
+    typeof opts === 'string' ? opts : opts?.statusOverride;
+  const isCandle = typeof opts === 'object' && opts !== null ? !!opts.isCandle : false;
   const anyT = t as TradeLike & {
     openTime?: number | string;
     date?: string;
@@ -424,12 +435,23 @@ function normalizeTrade(
     entryMethod?: string | null;
   };
   const usedLev = Math.max(1, Number(t.usedLev) || fallbackLev || 1);
-  const pct = Number.isFinite(Number(t.pct)) ? Math.max(-100, Number(t.pct)) : 0;
+  const rawLevPct = Number.isFinite(Number(t.pct))
+    ? Math.max(-100, Number(t.pct))
+    : 0;
   const rawPct = resolveRawPct(t, usedLev);
   const resolvedReason = String(
     t.reason || anyT.exitReason || anyT.trailReason || '',
   ).trim();
-  const liq = isLiquidatedTrade({...t, reason: resolvedReason}, pct);
+  const res = resolveTradeResult(
+    {...t, pct: rawLevPct, rawPct, reason: resolvedReason},
+    isCandle ? 'candle' : 'game',
+  );
+  const liq = res.liquidated;
+  const pct = liq ? -100 : rawLevPct;
+  const isCandleTrailing = isCandle ? res.isCandleTrailing : false;
+  const isDirectionOnlyRow = isCandle ? res.isDirectionOnly : false;
+  const effectivePct = res.pct;
+  const won = res.won;
   const reason = resolvedReason || (liq ? '강제청산' : '-');
   const {ts, str} = fmtDate(
     anyT.openTime ?? anyT.date ?? t.createdAt ?? t.ts ?? anyT.decidedAt ?? t.closeTime,
@@ -488,14 +510,25 @@ function normalizeTrade(
   const sideRaw = String(t.side || '').toUpperCase();
   const side =
     sideRaw === 'LONG' ? 'LONG' : sideRaw === 'SHORT' ? 'SHORT' : sideRaw || '-';
-  const exitType = classifyExitType(reason, halfDone, liq, pct);
+  const exitType = classifyExitType(
+    reason,
+    halfDone,
+    liq,
+    isDirectionOnlyRow ? effectivePct : pct,
+  );
   const defaultStatus = liq
     ? '청산'
-    : t.status === 'pending'
-      ? '대기'
-      : t.status === 'open'
-        ? '진행중'
-        : anyT.verdict || '완료';
+    : isCandle && isDirectionOnlyRow
+      ? effectivePct > 0
+        ? '적중'
+        : effectivePct < 0
+          ? '빗나감'
+          : '보합'
+      : t.status === 'pending'
+        ? '대기'
+        : t.status === 'open'
+          ? '진행중'
+          : anyT.verdict || '완료';
 
   return {
     idx: idx + 1,
@@ -510,6 +543,10 @@ function normalizeTrade(
     exit: Number.isFinite(xp) && xp > 0 ? xp : null,
     pct,
     rawPct,
+    effectivePct,
+    won,
+    isCandleTrailing,
+    isDirectionOnlyRow,
     reason,
     exitType,
     status: statusOverride || defaultStatus,
@@ -540,6 +577,7 @@ function normalizeTrade(
     memo: String(anyT.memo || ''),
     raw: {
       ...t,
+      source: isCandle ? 'candle' : t.source,
       pct,
       rawPct,
       usedLev,
@@ -552,6 +590,7 @@ function normalizeTrade(
       noHalfReason,
       noHalfLiq,
       noHalfBars,
+      trailPresetName,
       trendAlign,
       entryMa200,
     },
@@ -572,7 +611,11 @@ function buildSetRows(
     for (let i = 0; i < rows.length; i += sz) {
       const chunk = rows.slice(i, i + sz);
       const st = computeCoreStats(
-        chunk.map((r) => ({pct: r.rawPct, liquidated: false, bars: r.barsHeld})),
+        chunk.map((r) => ({
+          pct: r.effectivePct,
+          liquidated: r.liquidated,
+          bars: r.barsHeld,
+        })),
       );
       const setNum = Math.floor(i / sz) + 1;
       const verdict = chunk.length === sz ? (st.wins >= 2 ? `승 (${st.wins}:${st.losses})` : `패 (${st.wins}:${st.losses})`) : `진행중 ${chunk.length}/${sz}`;
@@ -585,7 +628,7 @@ function buildSetRows(
         avgPct: st.avgPct,
         cumPct: st.cumPct,
         mddPct: st.mddPct,
-        liqs: 0,
+        liqs: st.liqs,
         note: verdict,
       });
     }
@@ -598,11 +641,14 @@ function buildSetRows(
       const items = Array.isArray(s.items) ? s.items : [];
       if (!items.length) return;
       const st = computeCoreStats(
-        items.map((it) => ({
-          pct: Number.isFinite(Number(it.pct)) ? Number(it.pct) : 0,
-          liquidated: isLiquidatedTrade(it, Number(it.pct) || 0),
-          bars: Number(it.barsHeld ?? it.bars) || null,
-        })),
+        items.map((it) => {
+          const res = resolveTradeResult(it, 'game');
+          return {
+            pct: res.pct,
+            liquidated: res.liquidated,
+            bars: Number(it.barsHeld ?? it.bars) || null,
+          };
+        }),
       );
       out.push({
         label: s.label || `청산 세트 #${s.setNum || idx + 1}`,
@@ -622,7 +668,11 @@ function buildSetRows(
     for (let i = 0; i < gameActiveRows.length; i += sz) {
       const chunk = gameActiveRows.slice(i, i + sz);
       const st = computeCoreStats(
-        chunk.map((r) => ({pct: r.pct, liquidated: r.liquidated, bars: r.barsHeld})),
+        chunk.map((r) => ({
+          pct: r.effectivePct,
+          liquidated: r.liquidated,
+          bars: r.barsHeld,
+        })),
       );
       const rNum = Math.floor(i / sz) + 1;
       const verdict = chunk.length === sz && sz === 3
@@ -653,7 +703,11 @@ function buildSetRows(
   }
   for (const [tf, list] of Object.entries(tfGroups)) {
     const st = computeCoreStats(
-      list.map((r) => ({pct: r.pct, liquidated: r.liquidated, bars: r.barsHeld})),
+      list.map((r) => ({
+        pct: r.effectivePct,
+        liquidated: r.liquidated,
+        bars: r.barsHeld,
+      })),
     );
     out.push({
       label: `타임프레임 ${tf}`,
@@ -671,7 +725,7 @@ function buildSetRows(
   return out;
 }
 
-function buildSymbolRows(rows: NormalizedRow[], useRawPct: boolean): SetSummaryRow[] {
+function buildSymbolRows(rows: NormalizedRow[]): SetSummaryRow[] {
   const map: Record<string, NormalizedRow[]> = {};
   for (const r of rows) {
     const k = r.symbol || '-';
@@ -682,8 +736,8 @@ function buildSymbolRows(rows: NormalizedRow[], useRawPct: boolean): SetSummaryR
     .map(([sym, list]) => {
       const st = computeCoreStats(
         list.map((r) => ({
-          pct: useRawPct ? r.rawPct : r.pct,
-          liquidated: useRawPct ? false : r.liquidated,
+          pct: r.effectivePct,
+          liquidated: r.liquidated,
           bars: r.barsHeld,
         })),
       );
@@ -696,7 +750,7 @@ function buildSymbolRows(rows: NormalizedRow[], useRawPct: boolean): SetSummaryR
         avgPct: st.avgPct,
         cumPct: st.cumPct,
         mddPct: st.mddPct,
-        liqs: useRawPct ? 0 : st.liqs,
+        liqs: st.liqs,
         note: `PF ${fmtPf(st.pf)}`,
       };
     })
@@ -736,7 +790,7 @@ export function buildReportPayload(
   });
   const gameAllNorm = [...liqNorm, ...gameActiveNorm].map((r, i) => ({...r, idx: i + 1}));
   const candleNorm = (ctx.candleTrades || []).map((t, i) =>
-    normalizeTrade(t, i, '봉판단', tz, 1, t.rawPct != null ? (t.rawPct > 0 ? '적중' : t.rawPct < 0 ? '빗나감' : '보합') : undefined),
+    normalizeTrade(t, i, '봉판단', tz, ctx.candleLev || 5, {isCandle: true}),
   );
 
   const selectedRows =
@@ -754,18 +808,22 @@ export function buildReportPayload(
               ...candleNorm,
             ].map((r, i) => ({...r, idx: i + 1}));
 
-  const isDirectionOnly = category === 'candle';
+  const hasCandle = candleNorm.length > 0;
+  const hasCandleTrailing = candleNorm.some((r) => r.isCandleTrailing);
+  const hasCandleDirectionOnly = candleNorm.some((r) => r.isDirectionOnlyRow);
+  const isDirectionOnly =
+    category === 'candle' && (!hasCandle || !hasCandleTrailing);
   const refLev =
     category === 'game'
       ? Math.max(1, Number(ctx.gameLev) || 5)
-      : category === 'candle'
+      : isDirectionOnly
         ? 1
         : Math.max(1, Number(ctx.candleLev) || 5);
 
   const statInputs = (list: NormalizedRow[]) =>
     list.map((r) => ({
-      pct: isDirectionOnly ? r.rawPct : r.pct,
-      liquidated: isDirectionOnly ? false : r.liquidated,
+      pct: r.effectivePct,
+      liquidated: r.liquidated,
       bars: r.barsHeld,
     }));
 
@@ -778,15 +836,19 @@ export function buildReportPayload(
   );
 
   const tradeLikes = selectedRows.map((r) => r.raw);
+  const insightMode: InsightSourceId =
+    category === 'candle' || category === 'game' || category === 'real'
+      ? category
+      : 'all';
   const partial = computePartialAnalysis(tradeLikes);
-  const timeframe = computeTimeframeAnalysis(tradeLikes);
+  const timeframe = computeTimeframeAnalysis(tradeLikes, insightMode);
   const slLev =
     category === 'candle'
       ? Math.max(1, Number(ctx.candleLev) || 5)
       : refLev;
   const slOpt = computeSlOptimization(tradeLikes, slLev, feeRate);
   const tpOpt = computeTpOptimization(tradeLikes, slLev, feeRate);
-  const trend = computeTrendAnalysis(tradeLikes);
+  const trend = computeTrendAnalysis(tradeLikes, insightMode);
   const directionPlan =
     category === 'candle' || (category === 'all' && candleNorm.length > 0)
       ? computeDirectionPlan(
@@ -803,11 +865,11 @@ export function buildReportPayload(
     gameActiveNorm,
   );
 
-  const mkOv = (key: string, label: string, list: NormalizedRow[], useRaw = false): CategoryOverviewRow => {
+  const mkOv = (key: string, label: string, list: NormalizedRow[]): CategoryOverviewRow => {
     const st = computeCoreStats(
       list.map((r) => ({
-        pct: useRaw ? r.rawPct : r.pct,
-        liquidated: useRaw ? false : r.liquidated,
+        pct: r.effectivePct,
+        liquidated: r.liquidated,
         bars: r.barsHeld,
       })),
     );
@@ -818,9 +880,16 @@ export function buildReportPayload(
       wr: st.wr,
       avgPct: st.avgPct,
       cumPct: st.cumPct,
-      liqs: useRaw ? 0 : st.liqs,
+      liqs: st.liqs,
     };
   };
+
+  const candleOvLabel =
+    !hasCandle || !hasCandleTrailing
+      ? '봉판단 (1x 방향)'
+      : !hasCandleDirectionOnly
+        ? '봉판단 (트레일링)'
+        : '봉판단 (혼합)';
 
   const categoryOverview: CategoryOverviewRow[] =
     category === 'all'
@@ -830,12 +899,12 @@ export function buildReportPayload(
           mkOv('review', '복기 연습', revNorm),
           mkOv('game', '랜덤게임 (진행중)', gameActiveNorm),
           mkOv('liq', '랜덤게임 (청산세트)', liqNorm),
-          mkOv('candle', '봉판단 (1x 방향)', candleNorm, true),
+          mkOv('candle', candleOvLabel, candleNorm),
         ]
       : [];
 
-  const symbolBreakdown = buildSymbolRows(selectedRows, isDirectionOnly);
-  const exitBreakdown = buildExitBreakdown(selectedRows, isDirectionOnly);
+  const symbolBreakdown = buildSymbolRows(selectedRows);
+  const exitBreakdown = buildExitBreakdown(selectedRows);
   const meta = CATEGORY_META[category];
 
   return {
@@ -1088,7 +1157,7 @@ export function renderHtmlReport(p: ReportPayload): string {
   const tradeRowsHtml = p.rows.length
     ? p.rows
         .map((r) => {
-          const dispPct = p.isDirectionOnly ? r.rawPct : r.pct;
+          const dispPct = r.effectivePct;
           return `<tr>
             <td class="num">${r.idx}</td>
             <td>${escHtml(r.categoryLabel)}</td>
@@ -1096,7 +1165,7 @@ export function renderHtmlReport(p: ReportPayload): string {
             <td><b>${escHtml(r.symbol)}</b></td>
             <td>${escHtml(r.tf)}</td>
             <td class="${r.side === 'LONG' ? 'sky' : r.side === 'SHORT' ? 'amb' : ''}"><b>${r.side === 'LONG' ? '▲ 롱' : r.side === 'SHORT' ? '▼ 숏' : escHtml(r.side)}</b></td>
-            <td class="num">${p.isDirectionOnly ? '1x' : `${r.usedLev}x`}</td>
+            <td class="num">${r.isDirectionOnlyRow ? '1x' : `${r.usedLev}x`}</td>
             <td class="num">${fmtPrice(r.entry)}</td>
             <td class="num">${fmtPrice(r.exit)}</td>
             <td class="num ${pctClass(dispPct)}"><b>${fmtSigned(dispPct)}</b></td>
@@ -1326,9 +1395,9 @@ export function renderMarkdownReport(p: ReportPayload): string {
   lines.push(`| # | 구분 | 일시 | 종목 | TF | 방향 | 배율 | 진입가 | 청산가 | ${p.isDirectionOnly ? '1x수익(%)' : '수익률(%)'} | 1x변동(%) | 청산유형 | 반익 | 1차(%) | 2차(%) | 미반익(%) | MAE | MFE | 보유봉 | 초기SL | TP | 트레일링 | 추세 | 사유 | 메모 |`);
   lines.push('| ---: | --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- | --- | --- |');
   for (const r of p.rows) {
-    const dp = p.isDirectionOnly ? r.rawPct : r.pct;
+    const dp = r.effectivePct;
     const tr = r.trendAlign === 'follow' ? '추세' : r.trendAlign === 'counter' ? '역추세' : '-';
-    lines.push(`| ${r.idx} | ${escMd(r.categoryLabel)} | ${escMd(r.dateStr)} | ${escMd(r.symbol)} | ${escMd(r.tf)} | ${r.side} | ${p.isDirectionOnly ? '1x' : `${r.usedLev}x`} | ${fmtPrice(r.entry)} | ${fmtPrice(r.exit)} | ${fmtSigned(dp)} | ${fmtSigned(r.rawPct)} | ${escMd(r.exitType)} | ${r.halfDone === true ? 'O' : r.halfDone === false ? 'X' : '-'} | ${r.firstHalfPct != null ? fmtSigned(r.firstHalfPct) : '-'} | ${r.secondHalfPct != null ? fmtSigned(r.secondHalfPct) : '-'} | ${r.noHalfPct != null ? fmtSigned(r.noHalfPct) : '-'} | ${r.maePct != null ? `-${r.maePct.toFixed(2)}%` : '-'} | ${r.mfePct != null ? `+${r.mfePct.toFixed(2)}%` : '-'} | ${r.barsHeld ?? '-'} | ${fmtPrice(r.initSl ?? r.sl)} | ${fmtPrice(r.tp)} | ${escMd(r.trailPresetName || '-')} | ${tr} | ${escMd(r.reason)} | ${escMd(r.memo)} |`);
+    lines.push(`| ${r.idx} | ${escMd(r.categoryLabel)} | ${escMd(r.dateStr)} | ${escMd(r.symbol)} | ${escMd(r.tf)} | ${r.side} | ${r.isDirectionOnlyRow ? '1x' : `${r.usedLev}x`} | ${fmtPrice(r.entry)} | ${fmtPrice(r.exit)} | ${fmtSigned(dp)} | ${fmtSigned(r.rawPct)} | ${escMd(r.exitType)} | ${r.halfDone === true ? 'O' : r.halfDone === false ? 'X' : '-'} | ${r.firstHalfPct != null ? fmtSigned(r.firstHalfPct) : '-'} | ${r.secondHalfPct != null ? fmtSigned(r.secondHalfPct) : '-'} | ${r.noHalfPct != null ? fmtSigned(r.noHalfPct) : '-'} | ${r.maePct != null ? `-${r.maePct.toFixed(2)}%` : '-'} | ${r.mfePct != null ? `+${r.mfePct.toFixed(2)}%` : '-'} | ${r.barsHeld ?? '-'} | ${fmtPrice(r.initSl ?? r.sl)} | ${fmtPrice(r.tp)} | ${escMd(r.trailPresetName || '-')} | ${tr} | ${escMd(r.reason)} | ${escMd(r.memo)} |`);
   }
   return lines.join('\n');
 }
@@ -1467,7 +1536,7 @@ export function renderCsvReport(p: ReportPayload): string {
     '메모',
   ]);
   for (const r of p.rows) {
-    const dp = p.isDirectionOnly ? r.rawPct : r.pct;
+    const dp = r.effectivePct;
     out.push([
       String(r.idx),
       r.categoryLabel,
@@ -1475,7 +1544,7 @@ export function renderCsvReport(p: ReportPayload): string {
       r.symbol,
       r.tf,
       r.side,
-      p.isDirectionOnly ? '1' : String(r.usedLev),
+      r.isDirectionOnlyRow ? '1' : String(r.usedLev),
       r.entry != null ? String(r.entry) : '',
       r.exit != null ? String(r.exit) : '',
       fmtNum(dp, 2),
@@ -1565,10 +1634,10 @@ export function renderJsonReport(p: ReportPayload): string {
       symbol: r.symbol,
       tf: r.tf,
       side: r.side,
-      usedLev: p.isDirectionOnly ? 1 : r.usedLev,
+      usedLev: r.isDirectionOnlyRow ? 1 : r.usedLev,
       entry: r.entry,
       exit: r.exit,
-      pct: p.isDirectionOnly ? r.rawPct : r.pct,
+      pct: r.effectivePct,
       rawPct: r.rawPct,
       exitType: r.exitType,
       reason: r.reason,

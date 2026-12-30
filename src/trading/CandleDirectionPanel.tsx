@@ -3,6 +3,8 @@ import {
   type DirectionPlan,
   type TradeLike,
   computeDirectionPlan,
+  isLiquidatedTrade,
+  resolveTradeResult,
 } from './skillInsights';
 
 interface CandleSetInfo {
@@ -162,28 +164,44 @@ export function CandleDirectionPanel({
         <div className="grid grid-cols-10 sm:grid-cols-[repeat(20,minmax(0,1fr))] gap-1">
           {Array.from({length: target}, (_, i) => {
             const it = items[i];
-            const raw = it ? fmt1x(it) : 0;
-            const isWin = it && raw > 0;
-            const isFlat = it && Math.abs(raw) <= 1e-9;
+            const res = it ? resolveTradeResult(it, 'candle') : null;
+            const liq = !!(res?.liquidated || (it && isLiquidatedTrade(it)));
+            const dispPct = it
+              ? res?.isCandleTrailing
+                ? res.pct
+                : fmt1x(it)
+              : 0;
+            const isFlat =
+              !!it &&
+              !liq &&
+              !res?.isCandleTrailing &&
+              Math.abs(dispPct) <= 1e-9;
+            const isWin =
+              !!it &&
+              !liq &&
+              !isFlat &&
+              (res?.isCandleTrailing ? res.won : dispPct > 0);
             return (
               <div
                 key={i}
                 title={
                   it
-                    ? `#${i + 1} ${it.side === 'LONG' ? '롱' : '숏'} ${fmtSigned(raw)}`
+                    ? `#${i + 1} ${it.side === 'LONG' ? '롱' : '숏'} ${liq ? '강제청산 -100.00%' : fmtSigned(dispPct)}`
                     : `#${i + 1} 대기`
                 }
                 className={`h-6 rounded flex items-center justify-center font-mono-num text-[10px] font-bold border ${
                   !it
                     ? 'border-slate-800 bg-[#070b13] text-slate-600'
-                    : isFlat
-                      ? 'border-slate-600 bg-slate-700/35 text-slate-200'
-                      : isWin
-                        ? 'border-emerald-500/50 bg-emerald-500/20 text-emerald-200'
-                        : 'border-rose-500/45 bg-rose-500/18 text-rose-200'
+                    : liq
+                      ? 'border-rose-500/70 bg-rose-500/25 text-rose-200'
+                      : isFlat
+                        ? 'border-slate-600 bg-slate-700/35 text-slate-200'
+                        : isWin
+                          ? 'border-emerald-500/50 bg-emerald-500/20 text-emerald-200'
+                          : 'border-rose-500/45 bg-rose-500/18 text-rose-200'
                 }`}
               >
-                {it ? (isFlat ? '=' : isWin ? 'O' : 'X') : i + 1}
+                {it ? (liq ? '청' : isFlat ? '=' : isWin ? 'O' : 'X') : i + 1}
               </div>
             );
           })}
@@ -461,9 +479,15 @@ export function CandleDirectionPanel({
             <div className="space-y-1">
               {recent.map(({it, num}) => {
                 const isL = it.side === 'LONG';
-                const raw = fmt1x(it);
-                const isWin = raw > 0;
-                const isFlat = Math.abs(raw) <= 1e-9;
+                const res = resolveTradeResult(it, 'candle');
+                const liq = res.liquidated || isLiquidatedTrade(it);
+                const dispPct = res.isCandleTrailing ? res.pct : fmt1x(it);
+                const isFlat =
+                  !liq && !res.isCandleTrailing && Math.abs(dispPct) <= 1e-9;
+                const isWin =
+                  !liq &&
+                  !isFlat &&
+                  (res.isCandleTrailing ? res.won : dispPct > 0);
                 const mae =
                   it.maePct != null && Number.isFinite(Number(it.maePct))
                     ? Number(it.maePct)
@@ -472,6 +496,15 @@ export function CandleDirectionPanel({
                   it.mfePct != null && Number.isFinite(Number(it.mfePct))
                     ? Number(it.mfePct)
                     : null;
+                const badgeText = liq
+                  ? '강제청산'
+                  : res.isCandleTrailing
+                    ? it.reason || (isWin ? '트레일 익절' : '손절')
+                    : isFlat
+                      ? '보합'
+                      : isWin
+                        ? '적중'
+                        : '빗나감';
                 return (
                   <div
                     key={it.id || num}
@@ -492,15 +525,17 @@ export function CandleDirectionPanel({
                         {it.symbol || symbol}
                       </span>
                       <span
-                        className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
-                          isFlat
-                            ? 'bg-slate-700/40 text-slate-300'
-                            : isWin
-                              ? 'bg-emerald-500/15 text-emerald-300'
-                              : 'bg-rose-500/15 text-rose-300'
+                        className={`text-[10px] font-bold px-1.5 py-0.5 rounded truncate max-w-[120px] ${
+                          liq
+                            ? 'bg-rose-500/25 text-rose-200'
+                            : isFlat
+                              ? 'bg-slate-700/40 text-slate-300'
+                              : isWin
+                                ? 'bg-emerald-500/15 text-emerald-300'
+                                : 'bg-rose-500/15 text-rose-300'
                         }`}
                       >
-                        {isFlat ? '보합' : isWin ? '적중' : '빗나감'}
+                        {badgeText}
                       </span>
                       {(mae != null || mfe != null) && (
                         <span className="hidden sm:inline font-mono-num text-[10px] text-slate-400 truncate">
@@ -519,7 +554,7 @@ export function CandleDirectionPanel({
                             : 'text-[#ff4d67]'
                       }`}
                     >
-                      {fmtSigned(raw, 2)}
+                      {fmtSigned(liq ? -100 : dispPct, 2)}
                     </span>
                   </div>
                 );

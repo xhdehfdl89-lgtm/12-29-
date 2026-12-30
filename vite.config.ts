@@ -11,6 +11,7 @@ const ROOT_INCLUDE_FILES = [
   'index.html',
   'package.json',
   'package-lock.json',
+  'server.ts',
   'tsconfig.json',
   'vite.config.ts',
   'metadata.json',

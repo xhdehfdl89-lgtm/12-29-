@@ -26,6 +26,12 @@ export interface TradeLike {
   noHalfLiq?: boolean | null;
   noHalfBars?: number | null;
   tpSweep?: Record<string, number> | null;
+  trailUsedLev?: number | null;
+  trailPresetName?: string | null;
+  noHalf?: boolean | null;
+  sessId?: string;
+  source?: string;
+  origPct?: number;
   entryMa200?: number | null;
   trendAlign?: 'follow' | 'counter' | null;
   status?: string;
@@ -52,11 +58,130 @@ export interface CoreStats {
   maxWin: number | null;
 }
 
-export function isLiquidatedTrade(tr: TradeLike, pct: number): boolean {
+export function isLiquidatedReason(reason?: string | null): boolean {
+  if (typeof reason !== 'string') return false;
+  const r = reason.trim();
+  if (!r) return false;
+  return r === '청산' || r.includes('강제청산') || r.includes('청산(');
+}
+
+export function isLiquidatedTrade(tr: TradeLike, pct?: number): boolean {
   if (tr.liquidated) return true;
-  if (pct <= -99.9) return true;
-  if (typeof tr.reason === 'string' && tr.reason.includes('청산')) return true;
+  const p =
+    pct != null && Number.isFinite(Number(pct))
+      ? Number(pct)
+      : Number.isFinite(Number(tr.pct))
+        ? Number(tr.pct)
+        : 0;
+  if (p <= -99.9) return true;
+  if (isLiquidatedReason(tr.reason)) return true;
   return false;
+}
+
+const SINGLE_CANDLE_REASONS = new Set(['적중', '빗나감', '보합', '강제청산', '청산', '-']);
+
+export function isCandleTrailingTrade(tr: TradeLike): boolean {
+  if (
+    tr.trailUsedLev != null &&
+    Number.isFinite(Number(tr.trailUsedLev)) &&
+    Number(tr.trailUsedLev) > 0
+  ) {
+    return true;
+  }
+  if (typeof tr.trailPresetName === 'string' && tr.trailPresetName.trim().length > 0) {
+    return true;
+  }
+  if (tr.halfDone != null) return true;
+  if (tr.noHalfPct != null && Number.isFinite(Number(tr.noHalfPct))) return true;
+  if (tr.tpSweep && typeof tr.tpSweep === 'object' && Object.keys(tr.tpSweep).length > 0) {
+    return true;
+  }
+  const bars = Number(tr.barsHeld ?? tr.bars);
+  if (Number.isFinite(bars) && bars > 1) return true;
+  if (typeof tr.reason === 'string') {
+    const r = tr.reason.trim();
+    if (r && !SINGLE_CANDLE_REASONS.has(r)) {
+      if (
+        r.includes('반익') ||
+        r.includes('트레일') ||
+        r.includes('손절') ||
+        r.includes('익절') ||
+        r.includes('홀딩') ||
+        r.includes('본절') ||
+        r.includes('마감') ||
+        r.includes('SL') ||
+        r.includes('TP')
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+export function isCandleTradeSource(tr: TradeLike, mode?: InsightSourceId): boolean {
+  if (mode === 'candle') return true;
+  if (mode === 'game' || mode === 'real' || mode === 'virtual') return false;
+  if (tr.source === 'candle') return true;
+  if (typeof tr.sessId === 'string' && tr.sessId.length > 0) return true;
+  if (typeof tr.reason === 'string') {
+    const r = tr.reason.trim();
+    if (r === '적중' || r === '빗나감') return true;
+  }
+  return false;
+}
+
+export interface ResolvedTradeResult {
+  pct: number;
+  liquidated: boolean;
+  won: boolean;
+  isCandleTrailing: boolean;
+  isDirectionOnly: boolean;
+}
+
+export function resolveTradeResult(
+  tr: TradeLike,
+  mode?: InsightSourceId,
+): ResolvedTradeResult {
+  const levPct = Number.isFinite(Number(tr.pct))
+    ? Math.max(-100, Number(tr.pct))
+    : 0;
+  const liquidated = isLiquidatedTrade(tr, levPct);
+  const isCandle = isCandleTradeSource(tr, mode);
+  const isCandleTrailing = isCandle && isCandleTrailingTrade(tr);
+  const isDirectionOnly = isCandle && !isCandleTrailing;
+
+  if (liquidated) {
+    return {
+      pct: -100,
+      liquidated: true,
+      won: false,
+      isCandleTrailing,
+      isDirectionOnly,
+    };
+  }
+
+  if (isDirectionOnly) {
+    const dirPct =
+      tr.rawPct != null && Number.isFinite(Number(tr.rawPct))
+        ? Math.max(-100, Number(tr.rawPct))
+        : levPct;
+    return {
+      pct: dirPct,
+      liquidated: false,
+      won: dirPct >= 0,
+      isCandleTrailing: false,
+      isDirectionOnly: true,
+    };
+  }
+
+  return {
+    pct: levPct,
+    liquidated: false,
+    won: levPct >= 0,
+    isCandleTrailing,
+    isDirectionOnly: false,
+  };
 }
 
 export function computeCoreStats(
@@ -270,6 +395,7 @@ export function computePartialAnalysis(trades: TradeLike[]): PartialAnalysis {
       ? Math.max(-100, Number(tr.pct))
       : 0;
     const withLiq = isLiquidatedTrade(tr, withP);
+    const effWithP = withLiq ? -100 : withP;
     const bars = getTradeBars(tr);
 
     let noP: number | null = null;
@@ -280,8 +406,12 @@ export function computePartialAnalysis(trades: TradeLike[]): PartialAnalysis {
       tr.noHalfPct != null &&
       Number.isFinite(Number(tr.noHalfPct))
     ) {
-      noP = Math.max(-100, Number(tr.noHalfPct));
-      noLiq = !!tr.noHalfLiq || noP <= -99.9;
+      const rawNoP = Math.max(-100, Number(tr.noHalfPct));
+      noLiq =
+        !!tr.noHalfLiq ||
+        rawNoP <= -99.9 ||
+        isLiquidatedReason(tr.noHalfReason);
+      noP = noLiq ? -100 : rawNoP;
       mode = 'exact';
       exactCount++;
       if (tr.halfDone) halfHitCount++;
@@ -293,21 +423,23 @@ export function computePartialAnalysis(trades: TradeLike[]): PartialAnalysis {
       const recon =
         tr.secondHalfPct != null && Number.isFinite(Number(tr.secondHalfPct))
           ? Number(tr.secondHalfPct)
-          : withP * 2 - Number(tr.firstHalfPct);
-      noP = Math.max(-100, Math.round(recon * 100) / 100);
-      noLiq = noP <= -99.9;
+          : effWithP * 2 - Number(tr.firstHalfPct);
+      const rawNoP = Math.max(-100, Math.round(recon * 100) / 100);
+      noLiq = !!tr.noHalfLiq || rawNoP <= -99.9 || isLiquidatedReason(tr.noHalfReason);
+      noP = noLiq ? -100 : rawNoP;
       mode = 'reconstructed';
       reconCount++;
       halfHitCount++;
     } else if (
       tr.halfDone === false ||
-      (typeof tr.reason === 'string' &&
+      ((!isCandleTradeSource(tr) || isCandleTrailingTrade(tr)) &&
+        typeof tr.reason === 'string' &&
         (tr.reason.includes('초기손절') ||
-          tr.reason.includes('강제청산') ||
+          isLiquidatedReason(tr.reason) ||
           tr.reason.includes('손절(SL)')) &&
         !tr.reason.includes('반익'))
     ) {
-      noP = withP;
+      noP = effWithP;
       noLiq = withLiq;
       mode = 'untouched';
       untouchedCount++;
@@ -325,7 +457,7 @@ export function computePartialAnalysis(trades: TradeLike[]): PartialAnalysis {
     }
 
     if (noP == null || mode == null) continue;
-    withItems.push({pct: withP, liquidated: withLiq, bars});
+    withItems.push({pct: effWithP, liquidated: withLiq, bars});
     noItems.push({
       pct: noP,
       liquidated: noLiq,
@@ -335,7 +467,7 @@ export function computePartialAnalysis(trades: TradeLike[]): PartialAnalysis {
           : bars,
     });
 
-    const diff = withP - noP;
+    const diff = effWithP - noP;
     if (diff > 0.05) savedByHalf++;
     else if (diff < -0.05) cappedByHalf++;
     else tieCount++;
@@ -345,7 +477,7 @@ export function computePartialAnalysis(trades: TradeLike[]): PartialAnalysis {
       symbol: tr.symbol || '-',
       tf: getTfKey(tr) === 'other' ? tr.tf || '-' : getTfKey(tr).toUpperCase(),
       side: (tr.side || '').toUpperCase(),
-      withPct: withP,
+      withPct: effWithP,
       noPct: noP,
       diffPct: diff,
       mode,
@@ -423,6 +555,7 @@ export interface TimeframeAnalysis {
 
 export function computeTimeframeAnalysis(
   trades: TradeLike[],
+  mode?: InsightSourceId,
 ): TimeframeAnalysis {
   const b1: {pct: number; liquidated?: boolean; bars?: number | null}[] = [];
   const b4: {pct: number; liquidated?: boolean; bars?: number | null}[] = [];
@@ -431,12 +564,10 @@ export function computeTimeframeAnalysis(
 
   for (const tr of trades) {
     if (!tr) continue;
-    const p = Number.isFinite(Number(tr.pct))
-      ? Math.max(-100, Number(tr.pct))
-      : 0;
+    const res = resolveTradeResult(tr, mode);
     const item = {
-      pct: p,
-      liquidated: isLiquidatedTrade(tr, p),
+      pct: res.pct,
+      liquidated: res.liquidated,
       bars: getTradeBars(tr),
     };
     const k = getTfKey(tr);
@@ -541,8 +672,11 @@ export function computeSlOptimization(
     const mae1 = getTradeMae1x(tr);
     if (mae1 != null) {
       maeTracked++;
-      const p = Number(tr.pct) || 0;
-      if (p >= 0) winMaes.push(mae1);
+      const p = Number.isFinite(Number(tr.pct))
+        ? Math.max(-100, Number(tr.pct))
+        : 0;
+      const liq = isLiquidatedTrade(tr, p);
+      if (!liq && p >= 0) winMaes.push(mae1);
       else lossMaes.push(mae1);
     }
   }
@@ -712,7 +846,10 @@ export interface TrendAnalysis {
   summary: string;
 }
 
-export function computeTrendAnalysis(trades: TradeLike[]): TrendAnalysis {
+export function computeTrendAnalysis(
+  trades: TradeLike[],
+  mode?: InsightSourceId,
+): TrendAnalysis {
   const fAll: {pct: number; liquidated?: boolean; bars?: number | null}[] = [];
   const cAll: {pct: number; liquidated?: boolean; bars?: number | null}[] = [];
   const h1F: {pct: number; liquidated?: boolean; bars?: number | null}[] = [];
@@ -728,12 +865,10 @@ export function computeTrendAnalysis(trades: TradeLike[]): TrendAnalysis {
       untracked++;
       continue;
     }
-    const p = Number.isFinite(Number(tr.pct))
-      ? Math.max(-100, Number(tr.pct))
-      : 0;
+    const res = resolveTradeResult(tr, mode);
     const item = {
-      pct: p,
-      liquidated: isLiquidatedTrade(tr, p),
+      pct: res.pct,
+      liquidated: res.liquidated,
       bars: getTradeBars(tr),
     };
     const tf = getTfKey(tr);
@@ -878,7 +1013,8 @@ export function computeTpOptimization(
     const mfe1x = getTradeMfe1x(tr);
 
     if (mfe1x != null) {
-      if (pct >= 0) winMfes.push(mfe1x);
+      const liq = isLiquidatedTrade(tr, pct);
+      if (!liq && pct >= 0) winMfes.push(mfe1x);
       else lossMfes.push(mfe1x);
     }
 
@@ -899,7 +1035,7 @@ export function computeTpOptimization(
         trLev,
         mfe1x,
         holdPct,
-        holdLiq: holdPct <= -99.9,
+        holdLiq: holdPct <= -99.9 || isLiquidatedReason(tr.noHalfReason),
         rawPct,
       });
       continue;
@@ -1170,6 +1306,7 @@ export function computeDirectionPlan(
   for (const tr of trades) {
     if (!tr) continue;
     const trLev = Math.max(1, Number(tr.usedLev) || 5);
+    const liq = isLiquidatedTrade(tr);
     const raw =
       tr.rawPct != null && Number.isFinite(Number(tr.rawPct))
         ? Number(tr.rawPct)
@@ -1180,8 +1317,12 @@ export function computeDirectionPlan(
     const mfe = getTradeMfe1x(tr);
     if (mae != null || mfe != null) maeTracked++;
 
-    const isWin = raw > 0;
-    if (raw > 1e-9) {
+    const isWin = !liq && raw > 0;
+    if (liq) {
+      losses++;
+      grossLoss1x += Math.abs(raw < 0 ? raw : 100 / trLev);
+      if (mae != null) lossMaes.push(mae);
+    } else if (raw > 1e-9) {
       wins++;
       grossWin1x += raw;
       if (mae != null) winMaes.push(mae);
@@ -1193,9 +1334,10 @@ export function computeDirectionPlan(
     } else {
       flats++;
     }
-    sum1x += raw;
-    eq1x = Math.max(0, eq1x * (1 + raw / 100));
-    rows.push({raw, mae, mfe, isWin});
+    const effRaw = liq && raw >= 0 ? -Math.abs(100 / trLev) : raw;
+    sum1x += effRaw;
+    eq1x = Math.max(0, eq1x * (1 + effRaw / 100));
+    rows.push({raw: effRaw, mae, mfe, isWin});
   }
 
   const total = rows.length;

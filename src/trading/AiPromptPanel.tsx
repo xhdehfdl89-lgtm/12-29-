@@ -20,6 +20,7 @@ import {
   type AiPromptTopicId,
   buildAiPromptText,
 } from './aiPromptBuilder';
+import {resolveTradeResult} from './skillInsights';
 
 interface AiPromptPanelProps {
   open: boolean;
@@ -164,10 +165,10 @@ export function AiPromptPanel({
     let ml = 0;
     for (let m = 0; m < completed; m++) {
       const chunk = list.slice(m * 3, m * 3 + 3);
-      const w = chunk.reduce((acc, it) => {
-        const v = rpsMode === 'candle' ? Number(it.rawPct ?? it.pct) || 0 : Number(it.pct) || 0;
-        return acc + (v >= 0 && !it.liquidated ? 1 : 0);
-      }, 0);
+      const w = chunk.reduce(
+        (acc, it) => acc + (resolveTradeResult(it, rpsMode).won ? 1 : 0),
+        0,
+      );
       if (w >= 2) mw += 1;
       else ml += 1;
     }
@@ -175,8 +176,7 @@ export function AiPromptPanel({
     const curDots = [0, 1, 2].map((i) => {
       const it = list[curStart + i];
       if (!it) return 'empty' as const;
-      const v = rpsMode === 'candle' ? Number(it.rawPct ?? it.pct) || 0 : Number(it.pct) || 0;
-      return v >= 0 && !it.liquidated ? ('win' as const) : ('loss' as const);
+      return resolveTradeResult(it, rpsMode).won ? ('win' as const) : ('loss' as const);
     });
     return {n, completed, mw, ml, curDots};
   }, [open, rpsMode, ctx.candleTrades, ctx.gameTrades]);
