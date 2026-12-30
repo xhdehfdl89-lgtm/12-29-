@@ -42,6 +42,16 @@ export interface ReportContext {
   timezone: string;
 }
 
+export type ExitTypeLabel =
+  | '청산'
+  | '반익+익절'
+  | '반익반본'
+  | '반익+손절'
+  | '반익+기타'
+  | '익절'
+  | '손절'
+  | '보합/수동';
+
 export interface NormalizedRow {
   idx: number;
   categoryLabel: string;
@@ -56,13 +66,60 @@ export interface NormalizedRow {
   pct: number;
   rawPct: number;
   reason: string;
+  exitType: ExitTypeLabel;
   status: string;
   liquidated: boolean;
   barsHeld: number | null;
   maePct: number | null;
   mfePct: number | null;
+  halfDone: boolean | null;
+  firstHalfPct: number | null;
+  firstHalfExit: number | null;
+  secondHalfPct: number | null;
+  halfRatio: number | null;
+  halfReason: string | null;
+  noHalf: boolean | null;
+  noHalfPct: number | null;
+  noHalfReason: string | null;
+  noHalfLiq: boolean | null;
+  noHalfBars: number | null;
+  initSl: number | null;
+  sl: number | null;
+  tp: number | null;
+  trailPresetName: string | null;
+  trendAlign: 'follow' | 'counter' | null;
+  entryMa200: number | null;
+  outcome: string | null;
+  entryMethod: string | null;
+  tpSweep: Record<string, number> | null;
   memo: string;
   raw: TradeLike;
+}
+
+export interface ExitBreakdownItem {
+  label: ExitTypeLabel;
+  count: number;
+  sharePct: number;
+  avgPct: number;
+  sumPct: number;
+}
+
+export interface ExitBreakdown {
+  total: number;
+  halfTotal: number;
+  halfWin: number;
+  halfBe: number;
+  halfLoss: number;
+  halfOther: number;
+  fullTp: number;
+  fullSl: number;
+  liq: number;
+  flatOrManual: number;
+  pairedNoHalfCount: number;
+  pairedHalfAvgPct: number | null;
+  pairedNoHalfAvgPct: number | null;
+  pairedNoHalfLiqCount: number;
+  items: ExitBreakdownItem[];
 }
 
 export interface SetSummaryRow {
@@ -111,6 +168,7 @@ export interface ReportPayload {
   sets: SetSummaryRow[];
   categoryOverview: CategoryOverviewRow[];
   symbolBreakdown: SetSummaryRow[];
+  exitBreakdown: ExitBreakdown;
 }
 
 const CATEGORY_META: Record<ExportCategory, {title: string; fileStem: string}> = {
@@ -193,6 +251,149 @@ function resolveRawPct(t: TradeLike, usedLev: number): number {
   return pct / Math.max(1, usedLev);
 }
 
+function toFinNum(v: unknown): number | null {
+  if (v == null || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+function toPosNum(v: unknown): number | null {
+  const n = toFinNum(v);
+  return n != null && n > 0 ? n : null;
+}
+
+function classifyExitType(
+  reason: string,
+  halfDone: boolean | null,
+  liquidated: boolean,
+  pct: number,
+): ExitTypeLabel {
+  if (liquidated || reason.includes('강제청산') || reason.includes('청산(')) {
+    return '청산';
+  }
+  if (halfDone || reason.includes('반익')) {
+    if (reason.includes('반본') || reason.includes('본절')) return '반익반본';
+    if (reason.includes('익절') || reason.includes('TP')) return '반익+익절';
+    if (reason.includes('손절') || reason.includes('SL')) {
+      return pct >= 0.05 ? '반익+익절' : '반익+손절';
+    }
+    if (pct > 0.25) return '반익+익절';
+    if (pct < -0.25) return '반익+손절';
+    return '반익+기타';
+  }
+  if (reason.includes('손절') || reason.includes('SL')) return '손절';
+  if (reason.includes('익절') || reason.includes('TP')) return '익절';
+  if (pct > 0.0001) return '익절';
+  if (pct < -0.0001) return '손절';
+  return '보합/수동';
+}
+
+function buildExitBreakdown(
+  rows: NormalizedRow[],
+  useRawPct: boolean,
+): ExitBreakdown {
+  const order: ExitTypeLabel[] = [
+    '반익+익절',
+    '반익반본',
+    '반익+손절',
+    '반익+기타',
+    '익절',
+    '손절',
+    '청산',
+    '보합/수동',
+  ];
+  const buckets = new Map<ExitTypeLabel, {count: number; sum: number}>();
+  for (const label of order) buckets.set(label, {count: 0, sum: 0});
+
+  let halfWin = 0;
+  let halfBe = 0;
+  let halfLoss = 0;
+  let halfOther = 0;
+  let fullTp = 0;
+  let fullSl = 0;
+  let liq = 0;
+  let flatOrManual = 0;
+  let pairedNoHalfCount = 0;
+  let pairedHalfSum = 0;
+  let pairedNoHalfSum = 0;
+  let pairedNoHalfLiqCount = 0;
+
+  for (const r of rows) {
+    const val = useRawPct ? r.rawPct : r.pct;
+    const b = buckets.get(r.exitType)!;
+    b.count += 1;
+    b.sum += val;
+
+    switch (r.exitType) {
+      case '반익+익절':
+        halfWin += 1;
+        break;
+      case '반익반본':
+        halfBe += 1;
+        break;
+      case '반익+손절':
+        halfLoss += 1;
+        break;
+      case '반익+기타':
+        halfOther += 1;
+        break;
+      case '익절':
+        fullTp += 1;
+        break;
+      case '손절':
+        fullSl += 1;
+        break;
+      case '청산':
+        liq += 1;
+        break;
+      default:
+        flatOrManual += 1;
+        break;
+    }
+
+    if (!useRawPct && r.noHalfPct != null) {
+      pairedNoHalfCount += 1;
+      pairedHalfSum += r.pct;
+      pairedNoHalfSum += r.noHalfPct;
+      if (r.noHalfLiq) pairedNoHalfLiqCount += 1;
+    }
+  }
+
+  const total = rows.length;
+  const items: ExitBreakdownItem[] = order
+    .map((label) => {
+      const b = buckets.get(label)!;
+      return {
+        label,
+        count: b.count,
+        sharePct: total > 0 ? (b.count / total) * 100 : 0,
+        avgPct: b.count > 0 ? b.sum / b.count : 0,
+        sumPct: b.sum,
+      };
+    })
+    .filter((it) => it.count > 0);
+
+  return {
+    total,
+    halfTotal: halfWin + halfBe + halfLoss + halfOther,
+    halfWin,
+    halfBe,
+    halfLoss,
+    halfOther,
+    fullTp,
+    fullSl,
+    liq,
+    flatOrManual,
+    pairedNoHalfCount,
+    pairedHalfAvgPct:
+      pairedNoHalfCount > 0 ? pairedHalfSum / pairedNoHalfCount : null,
+    pairedNoHalfAvgPct:
+      pairedNoHalfCount > 0 ? pairedNoHalfSum / pairedNoHalfCount : null,
+    pairedNoHalfLiqCount,
+    items,
+  };
+}
+
 function normalizeTrade(
   t: TradeLike,
   idx: number,
@@ -207,22 +408,87 @@ function normalizeTrade(
     lastPrice?: number;
     verdict?: string;
     memo?: string;
+    decidedAt?: number;
+    exitReason?: string;
+    trailReason?: string;
+    halfRatio?: number | null;
+    halfReason?: string | null;
+    firstHalfExit?: number | null;
+    noHalf?: boolean | null;
+    initSl?: number | null;
+    sl?: number | null;
+    tp?: number | null;
+    tpPrice?: number | null;
+    trailPresetName?: string | null;
+    outcome?: string | null;
+    entryMethod?: string | null;
   };
   const usedLev = Math.max(1, Number(t.usedLev) || fallbackLev || 1);
   const pct = Number.isFinite(Number(t.pct)) ? Math.max(-100, Number(t.pct)) : 0;
   const rawPct = resolveRawPct(t, usedLev);
-  const liq = isLiquidatedTrade(t, pct);
+  const resolvedReason = String(
+    t.reason || anyT.exitReason || anyT.trailReason || '',
+  ).trim();
+  const liq = isLiquidatedTrade({...t, reason: resolvedReason}, pct);
+  const reason = resolvedReason || (liq ? '강제청산' : '-');
   const {ts, str} = fmtDate(
-    anyT.openTime ?? anyT.date ?? t.createdAt ?? t.ts ?? t.closeTime,
+    anyT.openTime ?? anyT.date ?? t.createdAt ?? t.ts ?? anyT.decidedAt ?? t.closeTime,
     tz,
   );
   const ep = Number(t.entry);
   const xp = Number(t.exit ?? anyT.lastPrice);
   const bars = Number(t.barsHeld ?? t.bars);
-  const mae = t.maePct != null && Number.isFinite(Number(t.maePct)) ? Number(t.maePct) : null;
-  const mfe = t.mfePct != null && Number.isFinite(Number(t.mfePct)) ? Number(t.mfePct) : null;
+  const mae = toFinNum(t.maePct);
+  const mfe = toFinNum(t.mfePct);
+  const halfDone =
+    t.halfDone != null
+      ? Boolean(t.halfDone)
+      : reason.includes('반익')
+        ? true
+        : null;
+  const firstHalfPct = toFinNum(t.firstHalfPct);
+  const firstHalfExit = toPosNum(anyT.firstHalfExit);
+  const secondHalfPct = toFinNum(t.secondHalfPct);
+  const halfRatio = toFinNum(anyT.halfRatio);
+  const halfReason =
+    typeof anyT.halfReason === 'string' && anyT.halfReason.trim()
+      ? anyT.halfReason.trim()
+      : null;
+  const noHalf = anyT.noHalf != null ? Boolean(anyT.noHalf) : null;
+  const noHalfPct = toFinNum(t.noHalfPct);
+  const noHalfReason =
+    typeof t.noHalfReason === 'string' && t.noHalfReason.trim()
+      ? t.noHalfReason.trim()
+      : null;
+  const noHalfLiq = t.noHalfLiq != null ? Boolean(t.noHalfLiq) : null;
+  const noHalfBars = toPosNum(t.noHalfBars);
+  const initSl = toPosNum(anyT.initSl);
+  const sl = toPosNum(anyT.sl);
+  const tp = toPosNum(anyT.tp ?? anyT.tpPrice);
+  const trailPresetName =
+    typeof anyT.trailPresetName === 'string' && anyT.trailPresetName.trim()
+      ? anyT.trailPresetName.trim()
+      : null;
+  const trendAlign =
+    t.trendAlign === 'follow' || t.trendAlign === 'counter'
+      ? t.trendAlign
+      : null;
+  const entryMa200 = toPosNum(t.entryMa200);
+  const outcome =
+    typeof anyT.outcome === 'string' && anyT.outcome.trim()
+      ? anyT.outcome.trim()
+      : null;
+  const entryMethod =
+    typeof anyT.entryMethod === 'string' && anyT.entryMethod.trim()
+      ? anyT.entryMethod.trim()
+      : null;
+  const tpSweep =
+    t.tpSweep && typeof t.tpSweep === 'object' ? t.tpSweep : null;
+
   const sideRaw = String(t.side || '').toUpperCase();
-  const side = sideRaw === 'LONG' ? 'LONG' : sideRaw === 'SHORT' ? 'SHORT' : sideRaw || '-';
+  const side =
+    sideRaw === 'LONG' ? 'LONG' : sideRaw === 'SHORT' ? 'SHORT' : sideRaw || '-';
+  const exitType = classifyExitType(reason, halfDone, liq, pct);
   const defaultStatus = liq
     ? '청산'
     : t.status === 'pending'
@@ -244,19 +510,50 @@ function normalizeTrade(
     exit: Number.isFinite(xp) && xp > 0 ? xp : null,
     pct,
     rawPct,
-    reason: String(t.reason || (liq ? '강제청산' : '-')),
+    reason,
+    exitType,
     status: statusOverride || defaultStatus,
     liquidated: liq,
     barsHeld: Number.isFinite(bars) && bars > 0 ? bars : null,
     maePct: mae,
     mfePct: mfe,
+    halfDone,
+    firstHalfPct,
+    firstHalfExit,
+    secondHalfPct,
+    halfRatio,
+    halfReason,
+    noHalf,
+    noHalfPct,
+    noHalfReason,
+    noHalfLiq,
+    noHalfBars,
+    initSl,
+    sl,
+    tp,
+    trailPresetName,
+    trendAlign,
+    entryMa200,
+    outcome,
+    entryMethod,
+    tpSweep,
     memo: String(anyT.memo || ''),
     raw: {
       ...t,
       pct,
       rawPct,
       usedLev,
+      reason,
       liquidated: liq,
+      halfDone,
+      firstHalfPct,
+      secondHalfPct,
+      noHalfPct,
+      noHalfReason,
+      noHalfLiq,
+      noHalfBars,
+      trendAlign,
+      entryMa200,
     },
   };
 }
@@ -271,15 +568,16 @@ function buildSetRows(
   const out: SetSummaryRow[] = [];
 
   if (mode === 'candle') {
-    const sz = 20;
+    const sz = 3;
     for (let i = 0; i < rows.length; i += sz) {
       const chunk = rows.slice(i, i + sz);
       const st = computeCoreStats(
         chunk.map((r) => ({pct: r.rawPct, liquidated: false, bars: r.barsHeld})),
       );
       const setNum = Math.floor(i / sz) + 1;
+      const verdict = chunk.length === sz ? (st.wins >= 2 ? `승 (${st.wins}:${st.losses})` : `패 (${st.wins}:${st.losses})`) : `진행중 ${chunk.length}/${sz}`;
       out.push({
-        label: `봉판단 세트 #${setNum}`,
+        label: `봉판단 3판 승부 #${setNum}`,
         count: st.count,
         wins: st.wins,
         losses: st.losses,
@@ -288,7 +586,7 @@ function buildSetRows(
         cumPct: st.cumPct,
         mddPct: st.mddPct,
         liqs: 0,
-        note: chunk.length === sz ? '완료 (1x 방향)' : `진행중 ${chunk.length}/${sz}`,
+        note: verdict,
       });
     }
     return out;
@@ -320,15 +618,18 @@ function buildSetRows(
       });
     });
 
-    const sz = Math.max(1, setSize || 20);
+    const sz = Math.max(1, setSize || 3);
     for (let i = 0; i < gameActiveRows.length; i += sz) {
       const chunk = gameActiveRows.slice(i, i + sz);
       const st = computeCoreStats(
         chunk.map((r) => ({pct: r.pct, liquidated: r.liquidated, bars: r.barsHeld})),
       );
       const rNum = Math.floor(i / sz) + 1;
+      const verdict = chunk.length === sz && sz === 3
+        ? (st.wins >= 2 ? `승 (${st.wins}:${st.losses})` : `패 (${st.wins}:${st.losses})`)
+        : chunk.length === sz ? '완료' : `진행중 ${chunk.length}/${sz}`;
       out.push({
-        label: `랜덤 세트 #${rNum}`,
+        label: sz === 3 ? `랜덤 3판 승부 #${rNum}` : `랜덤 세트 #${rNum}`,
         count: st.count,
         wins: st.wins,
         losses: st.losses,
@@ -337,7 +638,7 @@ function buildSetRows(
         cumPct: st.cumPct,
         mddPct: st.mddPct,
         liqs: st.liqs,
-        note: chunk.length === sz ? '완료' : `진행중 ${chunk.length}/${sz}`,
+        note: verdict,
       });
     }
     return out;
@@ -534,6 +835,7 @@ export function buildReportPayload(
       : [];
 
   const symbolBreakdown = buildSymbolRows(selectedRows, isDirectionOnly);
+  const exitBreakdown = buildExitBreakdown(selectedRows, isDirectionOnly);
   const meta = CATEGORY_META[category];
 
   return {
@@ -559,6 +861,7 @@ export function buildReportPayload(
     sets,
     categoryOverview,
     symbolBreakdown,
+    exitBreakdown,
   };
 }
 
@@ -744,6 +1047,44 @@ export function renderHtmlReport(p: ReportPayload): string {
       </div>
     </section>`;
 
+  const exitSection = p.exitBreakdown.items.length
+    ? `
+    <section class="card">
+      <div class="sec-hd">
+        <h2>청산 유형 분포 (반익절 · 익절 · 손절 · 청산)</h2>
+        <span class="badge">반익절 ${p.exitBreakdown.halfTotal}건 · 전량익절 ${p.exitBreakdown.fullTp}건 · 손절 ${p.exitBreakdown.fullSl}건 · 청산 ${p.exitBreakdown.liq}건</span>
+      </div>
+      ${
+        p.exitBreakdown.pairedNoHalfCount > 0 &&
+        p.exitBreakdown.pairedHalfAvgPct != null &&
+        p.exitBreakdown.pairedNoHalfAvgPct != null
+          ? `<p class="summary">동일 거래 반익절 비교 (${p.exitBreakdown.pairedNoHalfCount}건): 반익절 적용 평균 <b class="${pctClass(p.exitBreakdown.pairedHalfAvgPct)}">${fmtSigned(p.exitBreakdown.pairedHalfAvgPct)}</b> vs 미반익절 가상 평균 <b class="${pctClass(p.exitBreakdown.pairedNoHalfAvgPct)}">${fmtSigned(p.exitBreakdown.pairedNoHalfAvgPct)}</b> (미반익 시 청산 ${p.exitBreakdown.pairedNoHalfLiqCount}건)</p>`
+          : ''
+      }
+      <div class="tbl-wrap">
+        <table>
+          <thead><tr><th>청산 유형</th><th class="num">건수</th><th class="num">비중</th><th class="num">평균 수익률</th><th class="num">합산 수익률</th></tr></thead>
+          <tbody>
+            ${p.exitBreakdown.items
+              .map(
+                (it) => `<tr>
+                  <td><b>${escHtml(it.label)}</b></td>
+                  <td class="num">${it.count}</td>
+                  <td class="num">${it.sharePct.toFixed(1)}%</td>
+                  <td class="num ${pctClass(it.avgPct)}">${fmtSigned(it.avgPct)}</td>
+                  <td class="num ${pctClass(it.sumPct)}">${fmtSigned(it.sumPct, 1)}</td>
+                </tr>`,
+              )
+              .join('')}
+          </tbody>
+        </table>
+      </div>
+    </section>`
+    : '';
+
+  const trendLabel = (v: 'follow' | 'counter' | null) =>
+    v === 'follow' ? '추세' : v === 'counter' ? '역추세' : '-';
+
   const tradeRowsHtml = p.rows.length
     ? p.rows
         .map((r) => {
@@ -760,15 +1101,24 @@ export function renderHtmlReport(p: ReportPayload): string {
             <td class="num">${fmtPrice(r.exit)}</td>
             <td class="num ${pctClass(dispPct)}"><b>${fmtSigned(dispPct)}</b></td>
             <td class="num ${pctClass(r.rawPct)}">${fmtSigned(r.rawPct)}</td>
+            <td><b>${escHtml(r.exitType)}</b></td>
+            <td>${r.halfDone === true ? 'O' : r.halfDone === false ? 'X' : '-'}</td>
+            <td class="num ${pctClass(r.firstHalfPct)}">${r.firstHalfPct != null ? fmtSigned(r.firstHalfPct) : '-'}</td>
+            <td class="num ${pctClass(r.secondHalfPct)}">${r.secondHalfPct != null ? fmtSigned(r.secondHalfPct) : '-'}</td>
+            <td class="num ${pctClass(r.noHalfPct)}">${r.noHalfPct != null ? fmtSigned(r.noHalfPct) : '-'}</td>
             <td class="num">${r.maePct != null ? `-${r.maePct.toFixed(2)}%` : '-'}</td>
             <td class="num">${r.mfePct != null ? `+${r.mfePct.toFixed(2)}%` : '-'}</td>
+            <td class="num">${fmtPrice(r.initSl ?? r.sl)}</td>
+            <td class="num">${fmtPrice(r.tp)}</td>
+            <td>${escHtml(r.trailPresetName || '-')}</td>
+            <td>${trendLabel(r.trendAlign)}</td>
             <td>${escHtml(r.reason)}</td>
             <td>${escHtml(r.status)}</td>
             <td>${escHtml(r.memo)}</td>
           </tr>`;
         })
         .join('')
-    : `<tr><td colspan="16" style="text-align:center;color:#94a3b8;padding:24px;">저장된 거래 내역이 없습니다.</td></tr>`;
+    : `<tr><td colspan="25" style="text-align:center;color:#94a3b8;padding:24px;">저장된 거래 내역이 없습니다.</td></tr>`;
 
   return `<!doctype html>
 <html lang="ko">
@@ -859,6 +1209,7 @@ export function renderHtmlReport(p: ReportPayload): string {
 
   ${dirSection}
   ${ovSection}
+  ${exitSection}
   ${insightsSection}
   ${setSection}
   ${symSection}
@@ -869,7 +1220,7 @@ export function renderHtmlReport(p: ReportPayload): string {
       <table>
         <thead>
           <tr>
-            <th class="num">#</th><th>구분</th><th class="num">일시</th><th>종목</th><th>TF</th><th>방향</th><th class="num">배율</th><th class="num">진입가</th><th class="num">청산/마감가</th><th class="num">${p.isDirectionOnly ? '1x수익(%)' : '수익률(%)'}</th><th class="num">1x변동(%)</th><th class="num">MAE</th><th class="num">MFE</th><th>사유</th><th>상태</th><th>메모</th>
+            <th class="num">#</th><th>구분</th><th class="num">일시</th><th>종목</th><th>TF</th><th>방향</th><th class="num">배율</th><th class="num">진입가</th><th class="num">청산/마감가</th><th class="num">${p.isDirectionOnly ? '1x수익(%)' : '수익률(%)'}</th><th class="num">1x변동(%)</th><th>청산유형</th><th>반익</th><th class="num">1차(%)</th><th class="num">2차(%)</th><th class="num">미반익(%)</th><th class="num">MAE</th><th class="num">MFE</th><th class="num">초기SL</th><th class="num">TP</th><th>트레일링</th><th>추세</th><th>사유</th><th>상태</th><th>메모</th>
           </tr>
         </thead>
         <tbody>${tradeRowsHtml}</tbody>
@@ -934,6 +1285,25 @@ export function renderMarkdownReport(p: ReportPayload): string {
     lines.push('');
   }
 
+  if (p.exitBreakdown.items.length) {
+    lines.push('## 청산 유형 분포 (반익절 / 익절 / 손절 / 청산)');
+    lines.push(`- 요약: 반익절 총 **${p.exitBreakdown.halfTotal}건** (반익+익절 ${p.exitBreakdown.halfWin} / 반익반본 ${p.exitBreakdown.halfBe} / 반익+손절 ${p.exitBreakdown.halfLoss} / 기타 ${p.exitBreakdown.halfOther}) · 전량익절 **${p.exitBreakdown.fullTp}건** · 손절 **${p.exitBreakdown.fullSl}건** · 강제청산 **${p.exitBreakdown.liq}건**`);
+    if (
+      p.exitBreakdown.pairedNoHalfCount > 0 &&
+      p.exitBreakdown.pairedHalfAvgPct != null &&
+      p.exitBreakdown.pairedNoHalfAvgPct != null
+    ) {
+      lines.push(`- 동일 거래 반익절 비교 (${p.exitBreakdown.pairedNoHalfCount}건): 반익절 적용 평균 **${fmtSigned(p.exitBreakdown.pairedHalfAvgPct)}** vs 미반익 가상 평균 **${fmtSigned(p.exitBreakdown.pairedNoHalfAvgPct)}** (미반익 청산 ${p.exitBreakdown.pairedNoHalfLiqCount}건)`);
+    }
+    lines.push('');
+    lines.push('| 청산 유형 | 건수 | 비중 | 평균 | 합산 |');
+    lines.push('| --- | ---: | ---: | ---: | ---: |');
+    for (const it of p.exitBreakdown.items) {
+      lines.push(`| ${it.label} | ${it.count} | ${it.sharePct.toFixed(1)}% | ${fmtSigned(it.avgPct)} | ${fmtSigned(it.sumPct, 1)} |`);
+    }
+    lines.push('');
+  }
+
   lines.push('## 5대 실력 진단 (` 키 분석)');
   lines.push(`1. **반익절 O vs X**: ${p.partial.summary}`);
   lines.push(`2. **1시간봉 vs 4시간봉**: ${p.timeframe.summary}`);
@@ -953,11 +1323,12 @@ export function renderMarkdownReport(p: ReportPayload): string {
   }
 
   lines.push(`## 상세 거래 내역 (${p.rows.length}건)`);
-  lines.push(`| # | 구분 | 일시 | 종목 | TF | 방향 | 배율 | 진입가 | 청산/마감가 | ${p.isDirectionOnly ? '1x수익(%)' : '수익률(%)'} | 1x변동(%) | 사유 | 상태 | 메모 |`);
-  lines.push('| ---: | --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | --- | --- | --- |');
+  lines.push(`| # | 구분 | 일시 | 종목 | TF | 방향 | 배율 | 진입가 | 청산가 | ${p.isDirectionOnly ? '1x수익(%)' : '수익률(%)'} | 1x변동(%) | 청산유형 | 반익 | 1차(%) | 2차(%) | 미반익(%) | MAE | MFE | 보유봉 | 초기SL | TP | 트레일링 | 추세 | 사유 | 메모 |`);
+  lines.push('| ---: | --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- | --- | --- |');
   for (const r of p.rows) {
     const dp = p.isDirectionOnly ? r.rawPct : r.pct;
-    lines.push(`| ${r.idx} | ${escMd(r.categoryLabel)} | ${escMd(r.dateStr)} | ${escMd(r.symbol)} | ${escMd(r.tf)} | ${r.side} | ${p.isDirectionOnly ? '1x' : `${r.usedLev}x`} | ${fmtPrice(r.entry)} | ${fmtPrice(r.exit)} | ${fmtSigned(dp)} | ${fmtSigned(r.rawPct)} | ${escMd(r.reason)} | ${escMd(r.status)} | ${escMd(r.memo)} |`);
+    const tr = r.trendAlign === 'follow' ? '추세' : r.trendAlign === 'counter' ? '역추세' : '-';
+    lines.push(`| ${r.idx} | ${escMd(r.categoryLabel)} | ${escMd(r.dateStr)} | ${escMd(r.symbol)} | ${escMd(r.tf)} | ${r.side} | ${p.isDirectionOnly ? '1x' : `${r.usedLev}x`} | ${fmtPrice(r.entry)} | ${fmtPrice(r.exit)} | ${fmtSigned(dp)} | ${fmtSigned(r.rawPct)} | ${escMd(r.exitType)} | ${r.halfDone === true ? 'O' : r.halfDone === false ? 'X' : '-'} | ${r.firstHalfPct != null ? fmtSigned(r.firstHalfPct) : '-'} | ${r.secondHalfPct != null ? fmtSigned(r.secondHalfPct) : '-'} | ${r.noHalfPct != null ? fmtSigned(r.noHalfPct) : '-'} | ${r.maePct != null ? `-${r.maePct.toFixed(2)}%` : '-'} | ${r.mfePct != null ? `+${r.mfePct.toFixed(2)}%` : '-'} | ${r.barsHeld ?? '-'} | ${fmtPrice(r.initSl ?? r.sl)} | ${fmtPrice(r.tp)} | ${escMd(r.trailPresetName || '-')} | ${tr} | ${escMd(r.reason)} | ${escMd(r.memo)} |`);
   }
   return lines.join('\n');
 }
@@ -1017,6 +1388,21 @@ export function renderCsvReport(p: ReportPayload): string {
     ]);
   }
 
+  if (p.exitBreakdown.items.length) {
+    out.push([]);
+    out.push(['[청산 유형 분포 (반익절/익절/손절/청산)]']);
+    out.push(['청산유형', '건수', '비중(%)', '평균수익(%)', '합산수익(%)']);
+    for (const it of p.exitBreakdown.items) {
+      out.push([
+        it.label,
+        String(it.count),
+        fmtNum(it.sharePct, 1),
+        fmtNum(it.avgPct, 2),
+        fmtNum(it.sumPct, 2),
+      ]);
+    }
+  }
+
   out.push([]);
   out.push(['[5대 실력 진단]']);
   out.push(['1. 반익절 O vs X', p.partial.summary]);
@@ -1059,9 +1445,23 @@ export function renderCsvReport(p: ReportPayload): string {
     '청산/마감가',
     p.isDirectionOnly ? '1x수익률(%)' : '수익률(%)',
     '1x변동(%)',
+    '청산유형',
+    '반익절여부',
+    '반익절비중',
+    '반익1차수익(%)',
+    '반익2차수익(%)',
+    '미반익가상수익(%)',
+    '미반익사유',
+    '미반익청산',
     'MAE(%)',
     'MFE(%)',
     '보유봉',
+    '초기SL',
+    '최종SL',
+    '목표TP',
+    '트레일링전략',
+    'MA200추세',
+    '진입MA200',
     '사유',
     '상태',
     '메모',
@@ -1080,9 +1480,23 @@ export function renderCsvReport(p: ReportPayload): string {
       r.exit != null ? String(r.exit) : '',
       fmtNum(dp, 2),
       fmtNum(r.rawPct, 2),
+      r.exitType,
+      r.halfDone === true ? 'O' : r.halfDone === false ? 'X' : '',
+      r.halfRatio != null ? fmtNum(r.halfRatio * 100, 0) + '%' : '',
+      r.firstHalfPct != null ? fmtNum(r.firstHalfPct, 2) : '',
+      r.secondHalfPct != null ? fmtNum(r.secondHalfPct, 2) : '',
+      r.noHalfPct != null ? fmtNum(r.noHalfPct, 2) : '',
+      r.noHalfReason || '',
+      r.noHalfLiq === true ? 'Y' : r.noHalfLiq === false ? 'N' : '',
       r.maePct != null ? fmtNum(r.maePct, 2) : '',
       r.mfePct != null ? fmtNum(r.mfePct, 2) : '',
       r.barsHeld != null ? String(r.barsHeld) : '',
+      r.initSl != null ? String(r.initSl) : '',
+      r.sl != null ? String(r.sl) : '',
+      r.tp != null ? String(r.tp) : '',
+      r.trailPresetName || '',
+      r.trendAlign === 'follow' ? '추세' : r.trendAlign === 'counter' ? '역추세' : '',
+      r.entryMa200 != null ? String(r.entryMa200) : '',
       r.reason,
       r.status,
       r.memo,
@@ -1097,7 +1511,7 @@ export function renderCsvReport(p: ReportPayload): string {
 // ---------------------------------------------------------------------------
 export function renderJsonReport(p: ReportPayload): string {
   const obj = {
-    version: 1,
+    version: 2,
     reportType: 'trading_category_report',
     category: p.category,
     title: p.title,
@@ -1105,10 +1519,32 @@ export function renderJsonReport(p: ReportPayload): string {
     timezone: p.timezone,
     feeRate: p.feeRate,
     refLev: p.refLev,
+    fieldGuide: {
+      pct: '레버리지 적용 최종 수익률(%) — 반익절 시 1차/2차 비중 가중합',
+      rawPct: '1배(무레버리지) 순수 가격 변동 수익률(%)',
+      exitType: '청산 유형 분류 (반익+익절 / 반익반본 / 반익+손절 / 반익+기타 / 익절 / 손절 / 청산 / 보합/수동)',
+      halfDone: '반익절 실행 여부 (true=실행, false=미실행, null=기록없음)',
+      firstHalfPct: '반익절 1차 청산 구간의 레버리지 수익률(%)',
+      secondHalfPct: '반익절 후 잔여 물량 2차 청산 구간의 레버리지 수익률(%)',
+      halfRatio: '반익절 비중 (예: 0.5 = 50%)',
+      noHalfPct: '반익절하지 않았을 때의 가상 최종 수익률(%)',
+      noHalfReason: '미반익절 가상 청산 사유',
+      noHalfLiq: '미반익절 시 강제청산 여부',
+      maePct: '포지션 보유 중 최대 역행 폭(1x 기준 %, 양수 표기)',
+      mfePct: '포지션 보유 중 최대 순행 폭(1x 기준 %, 양수 표기)',
+      initSl: '진입 당시 초기 스탑로스(SL) 가격',
+      sl: '최종 스탑로스(SL) 가격 (반익반본/트레일링 이동 반영)',
+      tp: '목표 익절가(TP)',
+      trailPresetName: '사용한 트레일링 전략 이름',
+      trendAlign: '진입 시 MA200 기준 추세 여부 (follow=순추세, counter=역추세)',
+      entryMa200: '진입 당시 MA200 가격',
+      tpSweep: '동일 진입 조건에서의 익절 목표별 가상 수익률 맵',
+    },
     summary: {
       core: p.core,
       longStats: p.longStats,
       shortStats: p.shortStats,
+      exitBreakdown: p.exitBreakdown,
       categoryOverview: p.categoryOverview,
       sets: p.sets,
       symbolBreakdown: p.symbolBreakdown,
@@ -1134,12 +1570,33 @@ export function renderJsonReport(p: ReportPayload): string {
       exit: r.exit,
       pct: p.isDirectionOnly ? r.rawPct : r.pct,
       rawPct: r.rawPct,
-      maePct: r.maePct,
-      mfePct: r.mfePct,
-      barsHeld: r.barsHeld,
+      exitType: r.exitType,
       reason: r.reason,
       status: r.status,
       liquidated: r.liquidated,
+      halfDone: r.halfDone,
+      halfRatio: r.halfRatio,
+      halfReason: r.halfReason,
+      firstHalfPct: r.firstHalfPct,
+      firstHalfExit: r.firstHalfExit,
+      secondHalfPct: r.secondHalfPct,
+      noHalf: r.noHalf,
+      noHalfPct: r.noHalfPct,
+      noHalfReason: r.noHalfReason,
+      noHalfLiq: r.noHalfLiq,
+      noHalfBars: r.noHalfBars,
+      maePct: r.maePct,
+      mfePct: r.mfePct,
+      barsHeld: r.barsHeld,
+      initSl: r.initSl,
+      sl: r.sl,
+      tp: r.tp,
+      trailPresetName: r.trailPresetName,
+      trendAlign: r.trendAlign,
+      entryMa200: r.entryMa200,
+      entryMethod: r.entryMethod,
+      outcome: r.outcome,
+      tpSweep: r.tpSweep,
       memo: r.memo,
     })),
   };

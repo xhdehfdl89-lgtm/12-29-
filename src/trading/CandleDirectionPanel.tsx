@@ -42,7 +42,7 @@ export function CandleDirectionPanel({
   modeTfLabel,
   allTrades,
   curSet,
-  setSize = 20,
+  setSize = 3,
   feeRate = 0.05,
   onApplyPlan,
   onDownloadReport,

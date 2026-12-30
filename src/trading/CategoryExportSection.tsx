@@ -88,10 +88,10 @@ export function CategoryExportSection({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <div className="text-[12px] font-extrabold text-zinc-100">
-            종류별 보고서 다운로드 (Tab · ` 현황 정리 포함)
+            종류별 보고서 다운로드 (AI 분석용 · 반익절/익절/손절 상세 포함)
           </div>
           <div className="text-[10.5px] text-slate-400 mt-0.5">
-            종류를 고른 뒤 원하는 형식으로 내려받으면 요약 지표, 추천 세팅, 5대 진단, 세트별 표, 상세 거래 내역이 함께 저장됩니다.
+            요약 지표, 청산 유형 분포(반익절·익절·손절·청산), 추천 세팅, 5대 진단, 상세 내역(1차/2차 수익·미반익 비교·SL·TP·트레일링·추세)과 JSON 컬럼 설명(fieldGuide)이 함께 저장됩니다.
           </div>
         </div>
       </div>

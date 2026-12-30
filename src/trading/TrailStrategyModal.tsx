@@ -275,7 +275,7 @@ export const TrailStrategyModal: React.FC<TrailStrategyModalProps> = ({
             <div className="mt-1 flex flex-wrap items-center gap-2 text-[12.5px] text-slate-400">
               <span>{isGameMode ? "랜덤게임" : "봉판단"}</span>
               <span aria-hidden="true">·</span>
-              <span className="font-mono-num">{curSetProg} / 20판 진행 중</span>
+              <span className="font-mono-num">{curSetProg} / 3판 진행 중</span>
               <span aria-hidden="true">·</span>
               <span>
                 현재 적용:{" "}
