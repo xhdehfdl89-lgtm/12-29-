@@ -16,6 +16,7 @@ export interface SingleTradeScoreboardPayload {
   isDirOnly: boolean;
   badgeTxt: string;
   heroMain: string;
+  heroPctTxt?: string;
   heroWonTxt: string;
   progress: number | null;
   rows: SingleTradeScoreboardRow[];
@@ -156,17 +157,24 @@ export const SingleTradeScoreboard = memo(function SingleTradeScoreboard({
         <div className="space-y-2.5">
           {/* Hero: current bankroll (extra large, vivid rich green/red) */}
           <div className="flex items-baseline justify-between gap-2 pt-0.5">
-            <div
-              className={`font-mono-num font-extrabold leading-[1.05] tracking-[-0.04em] truncate ${
-                payload.heroMain.length > 11
-                  ? 'text-[26px]'
-                  : payload.heroMain.length > 9
-                    ? 'text-[30px]'
-                    : 'text-[34px]'
-              }`}
-              style={{color: payload.accent || '#4fffb0'}}
-            >
-              {payload.heroMain}
+            <div className="flex items-baseline gap-1.5 min-w-0">
+              <div
+                className={`font-mono-num font-extrabold leading-[1.05] tracking-[-0.04em] truncate ${
+                  payload.heroMain.length > 11
+                    ? 'text-[24px]'
+                    : payload.heroMain.length > 9
+                      ? 'text-[28px]'
+                      : 'text-[32px]'
+                }`}
+                style={{color: payload.accent || '#4fffb0'}}
+              >
+                {payload.heroMain}
+              </div>
+              {payload.heroPctTxt && (
+                <span className="font-mono-num text-[12px] font-bold text-[#facc15] shrink-0 whitespace-nowrap">
+                  {payload.heroPctTxt}
+                </span>
+              )}
             </div>
             {payload.heroWonTxt && (
               <div

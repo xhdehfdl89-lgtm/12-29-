@@ -29,6 +29,12 @@ interface AiPromptPanelProps {
   onCopied?: (msg: string) => void;
   onOpenReport?: () => void;
   onOpenLatestRps?: (mode: 'game' | 'candle') => void;
+  focusRequest?: {
+    topic?: AiPromptTopicId;
+    cat?: ExportCategory;
+    preview?: boolean;
+    seq: number;
+  } | null;
 }
 
 const CAT_TABS: {id: ExportCategory; label: string}[] = [
@@ -83,6 +89,7 @@ export function AiPromptPanel({
   onCopied,
   onOpenReport,
   onOpenLatestRps,
+  focusRequest,
 }: AiPromptPanelProps) {
   const [cat, setCat] = useState<ExportCategory>('all');
   const [tab, setTab] = useState<AiPromptTabId>('core');
@@ -92,6 +99,16 @@ export function AiPromptPanel({
   const [userNote, setUserNote] = useState('');
   const [copiedId, setCopiedId] = useState<AiPromptTopicId | null>(null);
   const [previewTopic, setPreviewTopic] = useState<AiPromptTopicId | null>(null);
+
+  useEffect(() => {
+    if (!focusRequest?.seq) return;
+    if (focusRequest.cat) setCat(focusRequest.cat);
+    if (focusRequest.topic) {
+      const found = AI_PROMPT_TOPICS.find((t) => t.id === focusRequest.topic);
+      if (found) setTab(found.tab);
+      if (focusRequest.preview) setPreviewTopic(focusRequest.topic);
+    }
+  }, [focusRequest?.seq, focusRequest?.cat, focusRequest?.topic, focusRequest?.preview]);
 
   const counts = useMemo(() => {
     const real = (ctx.realTrades || []).length;

@@ -1447,9 +1447,9 @@ export function BankrollStrip({
                       <span className="font-bold text-slate-200">{comp.label}</span>
                       <span
                         className={`font-bold ${
-                          comp.winRateDiff > 0.05 || comp.avgPctDiff > 0.05
+                          comp.winRateDiff > 0.05 && comp.avgPctDiff >= 0
                             ? 'text-[#4fffb0]'
-                            : comp.winRateDiff < -0.05 && comp.avgPctDiff < -0.05
+                            : comp.winRateDiff < -0.05 && comp.avgPctDiff <= 0
                               ? 'text-[#ff7589]'
                               : 'text-slate-400'
                         }`}
@@ -1495,6 +1495,22 @@ export function BankrollStrip({
                             }`}
                           >
                             ({fmtPctSigned(comp.avgPctDiff, 2)})
+                          </span>
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-400 font-sans">구간 복리</span>
+                        <span className="text-slate-200">
+                          <span className={comp.prevCumPct >= 0 ? 'text-[#4fffb0]' : 'text-[#ff7589]'}>
+                            {fmtPctSigned(comp.prevCumPct, 1)}
+                          </span>{' '}
+                          →{' '}
+                          <span
+                            className={`font-bold ${
+                              comp.curCumPct >= 0 ? 'text-[#4fffb0]' : 'text-[#ff7589]'
+                            }`}
+                          >
+                            {fmtPctSigned(comp.curCumPct, 1)}
                           </span>
                         </span>
                       </div>

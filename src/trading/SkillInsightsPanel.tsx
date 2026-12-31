@@ -1,4 +1,5 @@
 import {useMemo, useState} from 'react';
+import {Check, Copy, Eye, Sparkles, X} from 'lucide-react';
 import {
   type CoreStats,
   type InsightSourceId,
@@ -9,6 +10,12 @@ import {
   computeTpOptimization,
   computeTrendAnalysis,
 } from './skillInsights';
+import {
+  SKILL5_AI_OPTIONS,
+  type Skill5AiFocus,
+  type Skill5Snapshot,
+  buildSkill5AiPrompt,
+} from './aiPromptBuilder';
 
 interface SkillInsightsPanelProps {
   gameTrades?: TradeLike[];
@@ -19,6 +26,34 @@ interface SkillInsightsPanelProps {
   feeRate?: number;
   compact?: boolean;
   defaultSource?: InsightSourceId;
+  onCopied?: (msg: string) => void;
+  onOpenAiPrompt?: (cat: 'all' | 'game' | 'candle' | 'real') => void;
+}
+
+async function copyTextSafe(text: string): Promise<boolean> {
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // fall back to textarea copy
+    }
+  }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.left = '-9999px';
+    ta.style.top = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
 }
 
 const fmtSigned = (v: number | null, digits = 2, suffix = '%') => {
@@ -213,11 +248,15 @@ export function SkillInsightsPanel({
   feeRate = 0.05,
   compact = false,
   defaultSource = 'all',
+  onCopied,
+  onOpenAiPrompt,
 }: SkillInsightsPanelProps) {
   const [source, setSource] = useState<InsightSourceId>(defaultSource);
   const [slLev, setSlLev] = useState<number>(Math.max(1, Number(defaultLev) || 5));
   const [selectedSlIdx, setSelectedSlIdx] = useState<number | null>(null);
   const [selectedTpIdx, setSelectedTpIdx] = useState<number | null>(null);
+  const [aiCopied, setAiCopied] = useState<Skill5AiFocus | null>(null);
+  const [aiPreviewFocus, setAiPreviewFocus] = useState<Skill5AiFocus | null>(null);
 
   const sources = useMemo(
     () => [
@@ -352,6 +391,144 @@ export function SkillInsightsPanel({
           ? '차이 미미'
           : '표본 수집 중';
 
+  const aiSourceLabel = useMemo(() => {
+    const found = sources.find((s) => s.id === source);
+    return found ? found.label : '전체 (게임+봉판단)';
+  }, [sources, source]);
+
+  const skill5Snapshot = useMemo<Skill5Snapshot>(() => {
+    const topTp = [...tp.candidates]
+      .sort((a, b) => b.cumPct - a.cumPct)
+      .slice(0, 5)
+      .map((c) => ({
+        label:
+          c.tpLevPct == null
+            ? '반익 없음(100% 홀딩)'
+            : `+${c.tpLevPct}% (${slLev}x${c.tp1xPct != null ? ` / 1x +${c.tp1xPct.toFixed(2)}%` : ''})`,
+        cumPct: c.cumPct,
+        avgPct: c.avgPct,
+        wr: c.wr,
+        mddPct: c.mddPct,
+        hitRate: c.hitRate,
+      }));
+    const topSl = [...sl.candidates]
+      .sort((a, b) => b.cumPct - a.cumPct)
+      .slice(0, 5)
+      .map((c) => ({
+        label:
+          c.slLevPct == null
+            ? 'SL 없음'
+            : `-${c.slLevPct}% (${slLev}x${c.sl1xPct != null ? ` / 1x -${c.sl1xPct.toFixed(2)}%` : ''})`,
+        cumPct: c.cumPct,
+        avgPct: c.avgPct,
+        wr: c.wr,
+        mddPct: c.mddPct,
+        stopRate: c.stopRate,
+        liqs: c.liqs,
+      }));
+    return {
+      sourceLabel: aiSourceLabel,
+      totalCount: activeTrades.length,
+      lev: slLev,
+      feeRate,
+      partial: {
+        verdictLabel: pVerdictAnswer,
+        summary: partial.summary,
+        totalTracked: partial.totalTracked,
+        exactCount: partial.exactCount,
+        reconCount: partial.reconCount,
+        savedByHalf: partial.savedByHalf,
+        cappedByHalf: partial.cappedByHalf,
+        tieCount: partial.tieCount,
+        deltaAvgPct: partial.deltaAvgPct,
+        withHalf: partial.withHalf,
+        noHalf: partial.noHalf,
+      },
+      tp: {
+        verdictLabel: tpVerdictAnswer,
+        summary: tp.summary,
+        total: tp.total,
+        exactCount: tp.exactCount,
+        estimatedCount: tp.estimatedCount,
+        bestLabel: tpVerdictAnswer,
+        winMfeAvg1x: tp.winMfeAvg1x,
+        winMfeP50_1x: tp.winMfeP50_1x,
+        winMfeP75_1x: tp.winMfeP75_1x,
+        lossMfeAvg1x: tp.lossMfeAvg1x,
+        topCandidates: topTp,
+      },
+      tf: {
+        verdictLabel: tfVerdictAnswer,
+        summary: tf.summary,
+        h1: tf.h1,
+        h4: tf.h4,
+        d1: tf.d1,
+      },
+      sl: {
+        verdictLabel: slVerdictAnswer,
+        summary: sl.summary,
+        maeTracked: sl.maeTracked,
+        total: sl.total,
+        bestLabel: slVerdictAnswer,
+        winMaeAvg1x: sl.winMaeAvg1x,
+        winMaeP75_1x: sl.winMaeP75_1x,
+        winMaeMax1x: sl.winMaeMax1x,
+        lossMaeAvg1x: sl.lossMaeAvg1x,
+        topCandidates: topSl,
+      },
+      trend: {
+        verdictLabel: trVerdictAnswer,
+        summary: trend.summary,
+        follow: trend.follow,
+        counter: trend.counter,
+        cross: [
+          {label: '1H 추세추종', count: trend.h1Follow.count, wr: trend.h1Follow.wr, avgPct: trend.h1Follow.avgPct, pf: trend.h1Follow.pf},
+          {label: '1H 역추세', count: trend.h1Counter.count, wr: trend.h1Counter.wr, avgPct: trend.h1Counter.avgPct, pf: trend.h1Counter.pf},
+          {label: '4H 추세추종', count: trend.h4Follow.count, wr: trend.h4Follow.wr, avgPct: trend.h4Follow.avgPct, pf: trend.h4Follow.pf},
+          {label: '4H 역추세', count: trend.h4Counter.count, wr: trend.h4Counter.wr, avgPct: trend.h4Counter.avgPct, pf: trend.h4Counter.pf},
+        ],
+      },
+    };
+  }, [
+    aiSourceLabel,
+    activeTrades.length,
+    slLev,
+    feeRate,
+    pVerdictAnswer,
+    tpVerdictAnswer,
+    tfVerdictAnswer,
+    slVerdictAnswer,
+    trVerdictAnswer,
+    partial,
+    tp,
+    tf,
+    sl,
+    trend,
+  ]);
+
+  const previewPromptText = useMemo(() => {
+    if (!aiPreviewFocus) return '';
+    return buildSkill5AiPrompt(aiPreviewFocus, skill5Snapshot);
+  }, [aiPreviewFocus, skill5Snapshot]);
+
+  const handleCopySkill5Ai = async (focus: Skill5AiFocus, label: string) => {
+    const text = buildSkill5AiPrompt(focus, skill5Snapshot);
+    const ok = await copyTextSafe(text);
+    if (ok) {
+      setAiCopied(focus);
+      onCopied?.(`5대 실력진단 "${label}" AI 질문 복사 완료`);
+      window.setTimeout(() => {
+        setAiCopied((prev) => (prev === focus ? null : prev));
+      }, 1800);
+    } else {
+      setAiPreviewFocus(focus);
+      onCopied?.('클립보드 복사에 실패해 미리보기를 열었습니다.');
+    }
+  };
+
+  const mappedPromptCat: 'all' | 'game' | 'candle' | 'real' =
+    source === 'game' ? 'game' : source === 'candle' ? 'candle' : source === 'real' ? 'real' : 'all';
+
   return (
     <div className={compact ? 'space-y-3' : 'p-3 space-y-3.5'}>
       {/* Top Bar: Source selector & reliability */}
@@ -448,6 +625,118 @@ export function SkillInsightsPanel({
                 : 'muted'
           }
         />
+      </div>
+
+      {/* 5-Diagnostic AI Question Copy Strip */}
+      <div className="rounded-xl border border-violet-500/35 bg-[#0b101d] px-3 py-2.5 space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <Sparkles className="w-3.5 h-3.5 text-violet-300 shrink-0" />
+            <span className="text-[11px] font-bold text-violet-100 whitespace-nowrap">
+              5대 실력진단 AI 질문 복사
+            </span>
+            <span className="text-[10px] text-slate-400 truncate">
+              ({aiSourceLabel} · {slLev}x 기준 수치 포함)
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setAiPreviewFocus((prev) => (prev ? null : 'summary'))}
+              className={`inline-flex items-center gap-1 h-6 px-2 rounded-md border text-[10px] font-semibold cursor-pointer whitespace-nowrap ${
+                aiPreviewFocus
+                  ? 'border-violet-400/60 bg-violet-500/20 text-violet-100'
+                  : 'border-slate-700 bg-[#080c14] text-slate-300 hover:text-white hover:border-slate-500'
+              }`}
+            >
+              {aiPreviewFocus ? <X className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
+              {aiPreviewFocus ? '미리보기 닫기' : '질문 미리보기'}
+            </button>
+            {onOpenAiPrompt && (
+              <button
+                type="button"
+                onClick={() => onOpenAiPrompt(mappedPromptCat)}
+                className="inline-flex items-center gap-1 h-6 px-2 rounded-md border border-sky-400/45 bg-sky-500/15 hover:bg-sky-500/25 text-[10px] font-semibold text-sky-200 cursor-pointer whitespace-nowrap"
+              >
+                오른쪽 AI 질문창 열기
+              </button>
+            )}
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {SKILL5_AI_OPTIONS.map((opt) => {
+            const isCopied = aiCopied === opt.id;
+            const isSum = opt.id === 'summary';
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                title={opt.desc}
+                onClick={() => void handleCopySkill5Ai(opt.id, opt.label)}
+                className={`inline-flex items-center gap-1 h-7 px-2.5 rounded-lg border text-[10.5px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  isCopied
+                    ? 'border-[#00e68a]/65 bg-[#00e68a]/15 text-[#9effd3]'
+                    : isSum
+                      ? 'border-violet-400/55 bg-violet-500/20 hover:bg-violet-500/30 text-violet-50'
+                      : 'border-slate-700/90 bg-[#080c14] hover:border-violet-400/45 hover:bg-violet-500/10 text-slate-200'
+                }`}
+              >
+                {isCopied ? (
+                  <>
+                    <Check className="w-3 h-3 text-[#00e68a]" />
+                    복사됨
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3 h-3 opacity-75" />
+                    {opt.label}
+                  </>
+                )}
+              </button>
+            );
+          })}
+        </div>
+        {aiPreviewFocus && (
+          <div className="space-y-1.5 pt-1 border-t border-slate-800/80">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[10px]">
+              <div className="flex flex-wrap items-center gap-1">
+                <span className="text-slate-400 mr-1">항목:</span>
+                {SKILL5_AI_OPTIONS.map((opt) => (
+                  <button
+                    key={`pv_${opt.id}`}
+                    type="button"
+                    onClick={() => setAiPreviewFocus(opt.id)}
+                    className={`px-1.5 py-0.5 rounded text-[9.5px] font-semibold cursor-pointer ${
+                      aiPreviewFocus === opt.id
+                        ? 'bg-violet-500/25 text-violet-100 border border-violet-400/50'
+                        : 'text-slate-400 border border-transparent hover:text-zinc-200'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const found = SKILL5_AI_OPTIONS.find((o) => o.id === aiPreviewFocus);
+                  void handleCopySkill5Ai(aiPreviewFocus, found?.label || '5대 종합 질문');
+                }}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-violet-400/50 bg-violet-500/15 text-violet-100 hover:bg-violet-500/25 cursor-pointer font-semibold"
+              >
+                <Copy className="w-3 h-3" />
+                전체 복사 ({previewPromptText.length.toLocaleString()}자)
+              </button>
+            </div>
+            <textarea
+              readOnly
+              value={previewPromptText}
+              onFocus={(e) => e.currentTarget.select()}
+              rows={8}
+              className="w-full resize-y rounded-lg border border-slate-800 bg-[#06090f] p-2.5 font-mono-num text-[10.5px] leading-relaxed text-slate-200 outline-none select-text"
+            />
+          </div>
+        )}
       </div>
 
       {activeTrades.length === 0 ? (

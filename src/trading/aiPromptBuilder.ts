@@ -14,6 +14,7 @@ export type AiPromptTone = 'action' | 'strict' | 'simple';
 export type AiPromptTopicId =
   // 핵심 (core)
   | 'all'
+  | 'skill5'
   | 'edge'
   | 'kill'
   | 'overfit'
@@ -70,6 +71,16 @@ export const AI_PROMPT_TOPICS: AiPromptTopicDef[] = [
     badge: '종합',
     accent: 'text-sky-300',
     btnCls: 'border-sky-400/45 bg-sky-500/12 hover:bg-sky-500/20 text-sky-50',
+    activeCls: ACTIVE_CLS,
+  },
+  {
+    id: 'skill5',
+    tab: 'core',
+    title: '5대 실력진단 종합 해석',
+    shortDesc: '반익절 O/X·반익%·1H/4H·최적 SL·MA200 추세 통합 질문',
+    badge: '5대',
+    accent: 'text-violet-300',
+    btnCls: 'border-violet-400/45 bg-violet-500/12 hover:bg-violet-500/20 text-violet-50',
     activeCls: ACTIVE_CLS,
   },
   {
@@ -483,6 +494,17 @@ function computeChartistStats(p: ReportPayload): ChartistStats {
 
 function buildQuestionSection(topic: AiPromptTopicId): string {
   switch (topic) {
+    case 'skill5':
+      return [
+        '[역할] 너는 실전 선물 트레이더를 코칭하는 **기술적 차티스트 겸 통계 리스크 매니저**야.',
+        '[질문] 아래 **5대 실력진단(반익절 O/X · 최적 반익절% · 1H vs 4H · 최적 SL · MA200 추세/역추세)** 결과를 하나로 묶어 해석하고, 과최적화 없는 **즉시 적용할 실전 세팅과 규칙**을 정해줘.',
+        '1. **반익절 O vs X & 목표 %**: 반익절이 실제로 계좌를 지키고 있는지 수익을 갉아먹는지 판정하고, 안전한 **1차 반익절 목표 범위(1x% 및 배율%)**를 제안해줘.',
+        '2. **1H vs 4H 타임프레임**: 어느 타임프레임이 내 현재 판독력에 더 맞는지 평가하고, 주력 TF와 보조/관망 TF 운영 방식을 정해줘.',
+        '3. **최적 SL 범위**: 수익 거래 MAE 분포와 손절 발동률·MDD를 근거로 **안 털리면서 큰 손실을 막는 안전 SL 범위**를 알려줘.',
+        '4. **MA200 추세 vs 역추세**: 순추세와 역추세 성적 차이(1H/4H 교차 포함)를 해석해, 역추세를 금지할지 축소 허용할지 결정해줘.',
+        '5. **최종 요약 표**: 위 5가지 진단을 반영한 **다음 10판 세트 고정 세팅표** (주력 TF · 배율 · SL · 반익절% · 추세 필터)와 당장 버릴 습관 1개를 써줘.',
+      ].join('\n');
+
     case 'edge':
       return [
         '[역할] 너는 실전 선물 트레이더를 코칭하는 **기술적 차티스트 겸 리스크 매니저**야.',
@@ -890,4 +912,233 @@ export function buildAiPromptText(
     includedCount,
     payload,
   };
+}
+
+export type Skill5AiFocus = 'summary' | 'partial' | 'tp' | 'tf' | 'sl' | 'trend';
+
+export const SKILL5_AI_OPTIONS: {
+  id: Skill5AiFocus;
+  label: string;
+  desc: string;
+}[] = [
+  {id: 'summary', label: '5대 종합 질문', desc: '5가지 진단 결과 통합 해석 + 세팅표'},
+  {id: 'partial', label: '① 반익절 O/X', desc: '분할 익절이 실제로 유리한지 검증'},
+  {id: 'tp', label: '② 반익절 %', desc: '최적 1차 반익절 목표 범위 진단'},
+  {id: 'tf', label: '③ 1H vs 4H', desc: '주력 타임프레임 선택 및 근거'},
+  {id: 'sl', label: '④ 최적 SL', desc: 'MAE 기반 안 털리는 SL 폭 설계'},
+  {id: 'trend', label: '⑤ 추세/역추세', desc: 'MA200 정렬·교차 성적 및 필터 규칙'},
+];
+
+export interface Skill5Snapshot {
+  sourceLabel: string;
+  totalCount: number;
+  lev: number;
+  feeRate: number;
+  partial: {
+    verdictLabel: string;
+    summary: string;
+    totalTracked: number;
+    exactCount: number;
+    reconCount: number;
+    savedByHalf: number;
+    cappedByHalf: number;
+    tieCount: number;
+    deltaAvgPct: number | null;
+    withHalf: {count: number; wr: number; avgPct: number; cumPct: number; pf: number | null; mddPct: number; liqs: number};
+    noHalf: {count: number; wr: number; avgPct: number; cumPct: number; pf: number | null; mddPct: number; liqs: number};
+  };
+  tp: {
+    verdictLabel: string;
+    summary: string;
+    total: number;
+    exactCount: number;
+    estimatedCount: number;
+    bestLabel: string;
+    winMfeAvg1x: number | null;
+    winMfeP50_1x: number | null;
+    winMfeP75_1x: number | null;
+    lossMfeAvg1x: number | null;
+    topCandidates: {label: string; cumPct: number; avgPct: number; wr: number; mddPct: number; hitRate: number}[];
+  };
+  tf: {
+    verdictLabel: string;
+    summary: string;
+    h1: {count: number; wr: number; avgPct: number; cumPct: number; pf: number | null; mddPct: number; liqs: number};
+    h4: {count: number; wr: number; avgPct: number; cumPct: number; pf: number | null; mddPct: number; liqs: number};
+    d1: {count: number; wr: number; avgPct: number; cumPct: number; pf: number | null; mddPct: number; liqs: number};
+  };
+  sl: {
+    verdictLabel: string;
+    summary: string;
+    maeTracked: number;
+    total: number;
+    bestLabel: string;
+    winMaeAvg1x: number | null;
+    winMaeP75_1x: number | null;
+    winMaeMax1x: number | null;
+    lossMaeAvg1x: number | null;
+    topCandidates: {label: string; cumPct: number; avgPct: number; wr: number; mddPct: number; stopRate: number; liqs: number}[];
+  };
+  trend: {
+    verdictLabel: string;
+    summary: string;
+    follow: {count: number; wr: number; avgPct: number; cumPct: number; pf: number | null; mddPct: number};
+    counter: {count: number; wr: number; avgPct: number; cumPct: number; pf: number | null; mddPct: number};
+    cross: {label: string; count: number; wr: number; avgPct: number; pf: number | null}[];
+  };
+}
+
+function fmtCoreLine(
+  title: string,
+  s: {count: number; wr: number; avgPct: number; cumPct: number; pf: number | null; mddPct: number; liqs?: number},
+): string {
+  if (!s.count) return `- ${title}: 표본 없음 (0건)`;
+  const liqTxt = typeof s.liqs === 'number' ? ` | 청산 ${s.liqs}건` : '';
+  return `- ${title}: ${s.count}건 | 승률 ${s.wr.toFixed(1)}% | 평균 ${fmtSigned(s.avgPct)} | 복리 ${fmtSigned(s.cumPct, 1)} | PF ${fmtPf(s.pf)} | MDD -${s.mddPct.toFixed(1)}%${liqTxt}`;
+}
+
+export function buildSkill5AiPrompt(focus: Skill5AiFocus, snap: Skill5Snapshot): string {
+  const reliability =
+    snap.totalCount >= 40 ? '높음' : snap.totalCount >= 15 ? '보통' : '낮음(표본 수집 중)';
+
+  const headerLines = [
+    '[역할] 너는 실전 암호화폐 선물 트레이더를 코칭하는 **기술적 차티스트 겸 통계 리스크 매니저**야.',
+  ];
+
+  if (focus === 'partial') {
+    headerLines.push(
+      '[질문] 아래 **1번 진단: 반익절 O vs X 동일 진입 A/B 비교** 결과를 바탕으로, 내 실력에 반익절이 실제로 맞는지 냉정하게 판정해줘.',
+      '1. 반익절이 계좌를 방어한 건수 vs 수익을 제한한 건수, 평균 수익 차이(O−X), 청산·MDD 차이를 비교해 **유지/중단/조건부 적용** 중 결론을 내려줘.',
+      '2. 표본 신뢰도를 고려해 과최적화 위험을 짚어줘.',
+      '3. 당장 다음 10판 세트에 적용할 **반익절 실행 규칙(If-Then)** 2가지를 써줘.',
+    );
+  } else if (focus === 'tp') {
+    headerLines.push(
+      '[질문] 아래 **2번 진단: 최적 반익절(%) 목표 시뮬레이션 및 MFE 분포**를 분석해, 수익을 가장 잘 지키는 1차 반익절 목표 범위를 정해줘.',
+      '1. 수익 거래 MFE 평균/중앙/상위 75%와 손실 거래 평균 MFE를 보고, 반익절 목표가 너무 이르거나 늦지 않은지 진단해줘.',
+      '2. 상위 후보 %들의 복리·승률·도달률·MDD를 비교해 숫자 하나가 아닌 **보수/권장 안전 범위**를 제시해줘.',
+      '3. 반익절 체결 직후 잔여 물량(본절 SL 이동/트레일링)을 관리하는 단계별 행동을 써줘.',
+    );
+  } else if (focus === 'tf') {
+    headerLines.push(
+      '[질문] 아래 **3번 진단: 1시간봉(1H) vs 4시간봉(4H) 성적 비교** 데이터를 해석해 내 주력 타임프레임을 정해줘.',
+      '1. 승률·평균 수익·PF·MDD·청산 횟수를 종합해 1H와 4H 중 어디가 더 안정적인 엣지를 주는지 평가해줘.',
+      '2. 표본 크기 차이에 따른 착시 가능성을 반드시 체크해줘.',
+      '3. 주력 TF / 보조 TF / 관망 조건을 포함한 **멀티 타임프레임 진입 체크 순서** 3단계를 작성해줘.',
+    );
+  } else if (focus === 'sl') {
+    headerLines.push(
+      '[질문] 아래 **4번 진단: 최적 스탑로스(SL) 시뮬레이션 및 실제 역행(MAE) 분포**로, 안 털리면서 파산을 막는 SL 범위를 설계해줘.',
+      '1. 수익 거래의 평균/75%선/최대 MAE와 손실 거래 평균 MAE를 비교해, 현재 내 진입 타점이 급한지 여유로운지 진단해줘.',
+      '2. 상위 SL 후보들의 복리·EV·MDD·손절발동률·청산 횟수를 근거로 **안전 SL 범위(1x% 및 배율%)**를 추천해줘.',
+      '3. 고정 % SL과 차트 구조(스윙 고/저점 이탈) 무효화 SL을 결합해 배율을 역산하는 실행 공식을 예시로 보여줘.',
+    );
+  } else if (focus === 'trend') {
+    headerLines.push(
+      '[질문] 아래 **5번 진단: MA200 추세추종 vs 역추세(1H/4H 교차 포함)** 성적을 분석해 추세 필터 규칙을 만들어줘.',
+      '1. 순추세와 역추세의 승률·평균 수익·PF·MDD 격차를 해석하고, 역추세 매매를 **전면 금지**할지 **소액/조건부 허용**할지 결정해줘.',
+      '2. 1H/4H × 추세 교차 매트릭스에서 **집중할 조합 1개**와 **피할 조합 1개**를 뽑아줘.',
+      '3. 진입 전 3초 안에 MA200 방향·기울기·이격도를 체크하는 **추세 필터 루틴**을 작성해줘.',
+    );
+  } else {
+    headerLines.push(
+      '[질문] 아래 **5대 실력진단(반익절 O/X · 최적 반익절% · 1H vs 4H · 최적 SL · MA200 추세/역추세)** 전체 결과를 종합해서, **다음 10판 세트에 그대로 적용할 실전 세팅과 규칙**을 정해줘.',
+      '1. 5가지 항목 각각에 대해 **핵심 판정 + 안전 범위 + 주의점(표본/과최적화)**을 표로 정리해줘.',
+      '2. 지금 내 성적을 가장 크게 깎아먹고 있는 **1순위 병목**이 무엇인지 짚어줘.',
+      '3. 위 진단을 반영한 **다음 10판 세트 고정 세팅**(주력 TF · 권장 배율 · SL 범위 · 반익절% · 추세 필터)과 당장 멈출 행동 1개 / 시작할 행동 1개를 제시해줘.',
+    );
+  }
+
+  const lines = [
+    ...headerLines,
+    '',
+    '[답변 원칙]',
+    '- 숫자 하나만 단정짓지 말고 **보수/권장 안전 범위**로 제시해줘.',
+    '- 표본이 30건 미만이면 과최적화 위험을 명확히 경고하고, 반드시 아래 수치를 직접 인용해줘.',
+    '',
+    '---',
+    `[5대 실력진단 데이터] 분류: ${snap.sourceLabel} | 총 ${snap.totalCount}건 (신뢰도: ${reliability}) | 시뮬 기준 배율: ${snap.lev}x | 수수료: ${snap.feeRate}%`,
+  ];
+
+  const includeAll = focus === 'summary';
+
+  if (includeAll || focus === 'partial') {
+    lines.push('');
+    lines.push(`### 1) 반익절 O vs X (판정: ${snap.partial.verdictLabel})`);
+    lines.push(`- 요약: ${snap.partial.summary}`);
+    lines.push(fmtCoreLine('반익절 O (50% 분할)', snap.partial.withHalf));
+    lines.push(fmtCoreLine('반익절 X (100% 홀딩)', snap.partial.noHalf));
+    lines.push(
+      `- 비교 ${snap.partial.totalTracked}건 (정밀시뮬 ${snap.partial.exactCount} / 역산 ${snap.partial.reconCount}) | 방어/우세 ${snap.partial.savedByHalf}건 · 수익제한 ${snap.partial.cappedByHalf}건 · 동일 ${snap.partial.tieCount}건 | 평균차이(O−X) ${fmtSigned(snap.partial.deltaAvgPct, 2, '%p')}`,
+    );
+  }
+
+  if (includeAll || focus === 'tp') {
+    lines.push('');
+    lines.push(`### 2) 최적 반익절 목표 % (추천: ${snap.tp.bestLabel})`);
+    lines.push(`- 요약: ${snap.tp.summary}`);
+    lines.push(`- 분석 ${snap.tp.total}건 (정밀시뮬 ${snap.tp.exactCount} / MFE추정 ${snap.tp.estimatedCount})`);
+    if (snap.tp.winMfeAvg1x != null || snap.tp.lossMfeAvg1x != null) {
+      lines.push(
+        `- MFE 분포(${snap.lev}x 환산): 수익평균 ${snap.tp.winMfeAvg1x != null ? `+${(snap.tp.winMfeAvg1x * snap.lev).toFixed(1)}%` : '-'} | 수익중앙(50%) ${snap.tp.winMfeP50_1x != null ? `+${(snap.tp.winMfeP50_1x * snap.lev).toFixed(1)}%` : '-'} | 수익상위(75%) ${snap.tp.winMfeP75_1x != null ? `+${(snap.tp.winMfeP75_1x * snap.lev).toFixed(1)}%` : '-'} | 손실중 최고점 ${snap.tp.lossMfeAvg1x != null ? `+${(snap.tp.lossMfeAvg1x * snap.lev).toFixed(1)}%` : '-'}`,
+      );
+    }
+    if (snap.tp.topCandidates.length) {
+      lines.push('- 반익 목표 후보 (복리 상위):');
+      for (const c of snap.tp.topCandidates) {
+        lines.push(
+          `  · ${c.label}: 복리 ${fmtSigned(c.cumPct, 1)} | EV ${fmtSigned(c.avgPct)} | 승률 ${c.wr.toFixed(1)}% | 도달 ${c.hitRate.toFixed(0)}% | MDD -${c.mddPct.toFixed(1)}%`,
+        );
+      }
+    }
+  }
+
+  if (includeAll || focus === 'tf') {
+    lines.push('');
+    lines.push(`### 3) 1시간봉(1H) vs 4시간봉(4H) (판정: ${snap.tf.verdictLabel})`);
+    lines.push(`- 요약: ${snap.tf.summary}`);
+    lines.push(fmtCoreLine('1시간봉 (1H)', snap.tf.h1));
+    lines.push(fmtCoreLine('4시간봉 (4H)', snap.tf.h4));
+    if (snap.tf.d1.count > 0) {
+      lines.push(fmtCoreLine('일봉 (1D 참고)', snap.tf.d1));
+    }
+  }
+
+  if (includeAll || focus === 'sl') {
+    lines.push('');
+    lines.push(`### 4) 최적 스탑로스 SL (추천: ${snap.sl.bestLabel})`);
+    lines.push(`- 요약: ${snap.sl.summary}`);
+    lines.push(`- MAE 기록: ${snap.sl.maeTracked}/${snap.sl.total}건`);
+    if (snap.sl.winMaeAvg1x != null || snap.sl.lossMaeAvg1x != null) {
+      lines.push(
+        `- MAE 분포(${snap.lev}x 환산): 수익평균 ${snap.sl.winMaeAvg1x != null ? `-${(snap.sl.winMaeAvg1x * snap.lev).toFixed(1)}%` : '-'} | 수익75%선 ${snap.sl.winMaeP75_1x != null ? `-${(snap.sl.winMaeP75_1x * snap.lev).toFixed(1)}%` : '-'} | 수익최대버팀 ${snap.sl.winMaeMax1x != null ? `-${(snap.sl.winMaeMax1x * snap.lev).toFixed(1)}%` : '-'} | 손실평균 ${snap.sl.lossMaeAvg1x != null ? `-${(snap.sl.lossMaeAvg1x * snap.lev).toFixed(1)}%` : '-'}`,
+      );
+    }
+    if (snap.sl.topCandidates.length) {
+      lines.push('- SL 폭 후보 (복리 상위):');
+      for (const c of snap.sl.topCandidates) {
+        lines.push(
+          `  · ${c.label}: 복리 ${fmtSigned(c.cumPct, 1)} | EV ${fmtSigned(c.avgPct)} | 승률 ${c.wr.toFixed(1)}% | 발동 ${c.stopRate.toFixed(0)}% | MDD -${c.mddPct.toFixed(1)}% | 청산 ${c.liqs}건`,
+        );
+      }
+    }
+  }
+
+  if (includeAll || focus === 'trend') {
+    lines.push('');
+    lines.push(`### 5) MA200 추세추종 vs 역추세 (판정: ${snap.trend.verdictLabel})`);
+    lines.push(`- 요약: ${snap.trend.summary}`);
+    lines.push(fmtCoreLine('추세추종 (MA200 순방향)', snap.trend.follow));
+    lines.push(fmtCoreLine('역추세 (MA200 역방향)', snap.trend.counter));
+    if (snap.trend.cross.length) {
+      lines.push('- 타임프레임 × 추세 교차:');
+      for (const x of snap.trend.cross) {
+        lines.push(
+          `  · ${x.label}: ${x.count}건 | 승률 ${x.count ? `${x.wr.toFixed(1)}%` : '-'} | 평균 ${x.count ? fmtSigned(x.avgPct) : '-'} | PF ${fmtPf(x.pf)}`,
+        );
+      }
+    }
+  }
+
+  return lines.join('\n');
 }
