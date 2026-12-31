@@ -28,6 +28,7 @@ export interface TradeLike {
   tpSweep?: Record<string, number> | null;
   trailUsedLev?: number | null;
   trailPresetName?: string | null;
+  halfRatio?: number | null;
   noHalf?: boolean | null;
   sessId?: string;
   source?: string;
@@ -142,6 +143,7 @@ export interface ResolvedTradeResult {
 export function resolveTradeResult(
   tr: TradeLike,
   mode?: InsightSourceId,
+  feeRate?: number,
 ): ResolvedTradeResult {
   const levPct = Number.isFinite(Number(tr.pct))
     ? Math.max(-100, Number(tr.pct))
@@ -162,14 +164,21 @@ export function resolveTradeResult(
   }
 
   if (isDirectionOnly) {
-    const dirPct =
+    const raw1x =
       tr.rawPct != null && Number.isFinite(Number(tr.rawPct))
         ? Math.max(-100, Number(tr.rawPct))
         : levPct;
+    const rawFee = Number(feeRate);
+    const fee =
+      feeRate != null && Number.isFinite(rawFee) ? Math.max(0, rawFee) : 0.05;
+    const ep = Number(tr.entry) || 0;
+    const xp = Number(tr.exit) || 0;
+    const fee1x = fee > 0 ? fee * (ep > 0 && xp > 0 ? 1 + xp / ep : 2) : 0;
+    const net1x = Math.max(-100, Math.round((raw1x - fee1x) * 100) / 100);
     return {
-      pct: dirPct,
-      liquidated: false,
-      won: dirPct >= 0,
+      pct: net1x,
+      liquidated: net1x <= -99.9,
+      won: net1x >= 0,
       isCandleTrailing: false,
       isDirectionOnly: true,
     };
@@ -420,10 +429,17 @@ export function computePartialAnalysis(trades: TradeLike[]): PartialAnalysis {
       tr.firstHalfPct != null &&
       Number.isFinite(Number(tr.firstHalfPct))
     ) {
+      const _hr =
+        tr.halfRatio != null &&
+        Number.isFinite(Number(tr.halfRatio)) &&
+        Number(tr.halfRatio) > 0 &&
+        Number(tr.halfRatio) < 1
+          ? Number(tr.halfRatio)
+          : 0.5;
       const recon =
         tr.secondHalfPct != null && Number.isFinite(Number(tr.secondHalfPct))
           ? Number(tr.secondHalfPct)
-          : effWithP * 2 - Number(tr.firstHalfPct);
+          : (effWithP - _hr * Number(tr.firstHalfPct)) / (1 - _hr);
       const rawNoP = Math.max(-100, Math.round(recon * 100) / 100);
       noLiq = !!tr.noHalfLiq || rawNoP <= -99.9 || isLiquidatedReason(tr.noHalfReason);
       noP = noLiq ? -100 : rawNoP;
@@ -556,6 +572,7 @@ export interface TimeframeAnalysis {
 export function computeTimeframeAnalysis(
   trades: TradeLike[],
   mode?: InsightSourceId,
+  feeRate?: number,
 ): TimeframeAnalysis {
   const b1: {pct: number; liquidated?: boolean; bars?: number | null}[] = [];
   const b4: {pct: number; liquidated?: boolean; bars?: number | null}[] = [];
@@ -564,7 +581,7 @@ export function computeTimeframeAnalysis(
 
   for (const tr of trades) {
     if (!tr) continue;
-    const res = resolveTradeResult(tr, mode);
+    const res = resolveTradeResult(tr, mode, feeRate);
     const item = {
       pct: res.pct,
       liquidated: res.liquidated,
@@ -609,6 +626,12 @@ export function computeTimeframeAnalysis(
   } else if (h4.count > 0) {
     verdict = 'insufficient';
     summary = `4시간봉 ${h4.count}건 기록됨 (승률 ${h4.wr.toFixed(1)}%). 비교를 위해 1시간봉 기록도 쌓아보세요.`;
+  } else if (d1.count > 0) {
+    verdict = 'insufficient';
+    summary = `일봉(1D) ${d1.count}건 기록됨 (승률 ${d1.wr.toFixed(1)}%, 평균 ${d1.avgPct >= 0 ? '+' : ''}${d1.avgPct.toFixed(2)}%). 1H·4H와 비교하려면 해당 기록도 쌓아보세요.`;
+  }
+  if (d1.count > 0 && (h1.count > 0 || h4.count > 0)) {
+    summary += ` (참고: 1D ${d1.count}건 · 승률 ${d1.wr.toFixed(1)}%)`;
   }
 
   return {h1, h4, d1, otherCount, verdict, summary, lowSampleNote};
@@ -748,14 +771,25 @@ export function computeSlOptimization(
         mae1Found != null ? mae1Found : pct < 0 ? Math.abs(pct) / trLev : 0;
       const feeRound = calcRoundTripFeePct(cLev, fee);
 
+      const hasRawPct =
+        tr.rawPct != null && Number.isFinite(Number(tr.rawPct));
+      const adverseRoe = mae1x * cLev + feeRound;
+      const origLiq = isLiquidatedTrade(tr, pct) && cLev >= trLev;
+
       let rPct = 0;
-      if (slPct != null && mae1x * cLev >= slPct) {
+      if (adverseRoe >= 99.9) {
+        rPct = -100;
+      } else if (slPct != null && adverseRoe >= slPct) {
         stopped++;
-        rPct = Math.max(-100, -slPct - feeRound * 0.5);
+        rPct = Math.max(-100, -slPct);
       } else {
-        const scaled = trLev === cLev ? pct : Math.max(-100, rawP * cLev);
-        const origLiq = isLiquidatedTrade(tr, pct) && cLev >= trLev;
-        rPct = origLiq || mae1x * cLev >= 100 ? -100 : scaled;
+        const scaled =
+          trLev === cLev
+            ? pct
+            : hasRawPct
+              ? Math.max(-100, rawP * cLev - feeRound)
+              : Math.max(-100, rawP * cLev);
+        rPct = origLiq ? -100 : scaled;
       }
 
       if (rPct >= 0) {
@@ -842,6 +876,8 @@ export interface TrendAnalysis {
   h1Counter: CoreStats;
   h4Follow: CoreStats;
   h4Counter: CoreStats;
+  d1Follow: CoreStats;
+  d1Counter: CoreStats;
   verdict: 'follow' | 'counter' | 'tie' | 'insufficient';
   summary: string;
 }
@@ -849,6 +885,7 @@ export interface TrendAnalysis {
 export function computeTrendAnalysis(
   trades: TradeLike[],
   mode?: InsightSourceId,
+  feeRate?: number,
 ): TrendAnalysis {
   const fAll: {pct: number; liquidated?: boolean; bars?: number | null}[] = [];
   const cAll: {pct: number; liquidated?: boolean; bars?: number | null}[] = [];
@@ -856,6 +893,8 @@ export function computeTrendAnalysis(
   const h1C: {pct: number; liquidated?: boolean; bars?: number | null}[] = [];
   const h4F: {pct: number; liquidated?: boolean; bars?: number | null}[] = [];
   const h4C: {pct: number; liquidated?: boolean; bars?: number | null}[] = [];
+  const d1F: {pct: number; liquidated?: boolean; bars?: number | null}[] = [];
+  const d1C: {pct: number; liquidated?: boolean; bars?: number | null}[] = [];
   let untracked = 0;
 
   for (const tr of trades) {
@@ -865,7 +904,7 @@ export function computeTrendAnalysis(
       untracked++;
       continue;
     }
-    const res = resolveTradeResult(tr, mode);
+    const res = resolveTradeResult(tr, mode, feeRate);
     const item = {
       pct: res.pct,
       liquidated: res.liquidated,
@@ -876,10 +915,12 @@ export function computeTrendAnalysis(
       fAll.push(item);
       if (tf === '1h') h1F.push(item);
       else if (tf === '4h') h4F.push(item);
+      else if (tf === '1d') d1F.push(item);
     } else {
       cAll.push(item);
       if (tf === '1h') h1C.push(item);
       else if (tf === '4h') h4C.push(item);
+      else if (tf === '1d') d1C.push(item);
     }
   }
 
@@ -889,6 +930,8 @@ export function computeTrendAnalysis(
   const h1Counter = computeCoreStats(h1C);
   const h4Follow = computeCoreStats(h4F);
   const h4Counter = computeCoreStats(h4C);
+  const d1Follow = computeCoreStats(d1F);
+  const d1Counter = computeCoreStats(d1C);
 
   let verdict: TrendAnalysis['verdict'] = 'insufficient';
   let summary =
@@ -922,6 +965,8 @@ export function computeTrendAnalysis(
     h1Counter,
     h4Follow,
     h4Counter,
+    d1Follow,
+    d1Counter,
     verdict,
     summary,
   };
@@ -1050,10 +1095,17 @@ export function computeTpOptimization(
         tr.firstHalfPct != null &&
         Number.isFinite(Number(tr.firstHalfPct))
       ) {
+        const _hr =
+          tr.halfRatio != null &&
+          Number.isFinite(Number(tr.halfRatio)) &&
+          Number(tr.halfRatio) > 0 &&
+          Number(tr.halfRatio) < 1
+            ? Number(tr.halfRatio)
+            : 0.5;
         const recon =
           tr.secondHalfPct != null && Number.isFinite(Number(tr.secondHalfPct))
             ? Number(tr.secondHalfPct)
-            : pct * 2 - Number(tr.firstHalfPct);
+            : (pct - _hr * Number(tr.firstHalfPct)) / (1 - _hr);
         holdPct = Math.max(-100, recon);
       }
       estimatedCount++;
@@ -1119,16 +1171,18 @@ export function computeTpOptimization(
     for (const item of tracked) {
       let rPct = 0;
       const key = tpPct == null ? 'none' : String(tpPct);
+      const sweepLev = Math.max(1, Number(item.tr.trailUsedLev) || item.trLev);
+      const sweepScale = cLev / sweepLev;
       const scale = cLev / item.trLev;
 
       if (item.exact && item.tr.tpSweep && item.tr.tpSweep[key] != null) {
         const stored = Number(item.tr.tpSweep[key]);
         if (Number.isFinite(stored)) {
-          if (item.trLev === cLev) {
+          if (sweepLev === cLev) {
             rPct = Math.max(-100, stored);
           } else {
             // Scale smoothly if user previews at a different leverage than recorded
-            rPct = stored <= -99.9 ? -100 : Math.max(-100, stored * scale);
+            rPct = stored <= -99.9 ? -100 : Math.max(-100, stored * sweepScale);
           }
           if (tpPct != null) {
             const noneVal = Number(item.tr.tpSweep['none']);
@@ -1150,7 +1204,7 @@ export function computeTpOptimization(
           rPct = scaledHold;
         } else if (item.mfe1x != null && item.mfe1x * cLev >= tpPct) {
           hitCount++;
-          const firstHalf = tpPct - feeRound * 0.5;
+          const firstHalf = tpPct - feeRound;
           // Conservative breakeven/lock defense assumption on remaining 50%
           const secondHalf = Math.max(0, scaledHold);
           rPct = Math.max(
@@ -1288,8 +1342,15 @@ export function computeDirectionPlan(
   trades: TradeLike[],
   feeRate = 0.05,
 ): DirectionPlan {
-  const fee1xRound = Math.max(0, Number(feeRate) || 0) * 2; // e.g. 0.05% taker * 2 = 0.10%
-  const rows: {raw: number; mae: number | null; mfe: number | null; isWin: boolean}[] = [];
+  const fee = Math.max(0, Number(feeRate) || 0);
+  const fee1xRound = fee * 2; // e.g. 0.05% taker * 2 = 0.10%
+  const rows: {
+    raw: number;
+    net: number;
+    mae: number | null;
+    mfe: number | null;
+    isWin: boolean;
+  }[] = [];
 
   let wins = 0;
   let losses = 0;
@@ -1313,31 +1374,35 @@ export function computeDirectionPlan(
         : Number.isFinite(Number(tr.pct))
           ? Number(tr.pct) / trLev
           : 0;
+    const ep = Number(tr.entry) || 0;
+    const xp = Number(tr.exit) || 0;
+    const fee1x = fee * (ep > 0 && xp > 0 ? 1 + xp / ep : 2);
     const mae = getTradeMae1x(tr);
     const mfe = getTradeMfe1x(tr);
     if (mae != null || mfe != null) maeTracked++;
 
-    const isWin = !liq && raw > 0;
+    const effRaw = liq && raw >= 0 ? -Math.abs(100 / trLev) : raw;
+    const net1x = liq ? -100 : Math.max(-100, effRaw - fee1x);
+    const isWin = !liq && net1x > 1e-9;
     if (liq) {
       losses++;
-      grossLoss1x += Math.abs(raw < 0 ? raw : 100 / trLev);
+      grossLoss1x += Math.abs(raw < 0 ? Math.max(-100, raw - fee1x) : 100 / trLev);
       if (mae != null) lossMaes.push(mae);
-    } else if (raw > 1e-9) {
+    } else if (net1x > 1e-9) {
       wins++;
-      grossWin1x += raw;
+      grossWin1x += net1x;
       if (mae != null) winMaes.push(mae);
       if (mfe != null) winMfes.push(mfe);
-    } else if (raw < -1e-9) {
+    } else if (net1x < -1e-9) {
       losses++;
-      grossLoss1x += Math.abs(raw);
+      grossLoss1x += Math.abs(net1x);
       if (mae != null) lossMaes.push(mae);
     } else {
       flats++;
     }
-    const effRaw = liq && raw >= 0 ? -Math.abs(100 / trLev) : raw;
-    sum1x += effRaw;
-    eq1x = Math.max(0, eq1x * (1 + effRaw / 100));
-    rows.push({raw: effRaw, mae, mfe, isWin});
+    sum1x += net1x;
+    eq1x = Math.max(0, eq1x * (1 + net1x / 100));
+    rows.push({raw: effRaw, net: net1x, mae, mfe, isWin});
   }
 
   const total = rows.length;
@@ -1353,11 +1418,11 @@ export function computeDirectionPlan(
     ? lossMaes.reduce((a, b) => a + b, 0) / lossMaes.length
     : null;
 
-  // 현재 연승/연패 계산
+  // 현재 연승/연패 계산 (수수료 차감 순수익 기준)
   let streakType: 'win' | 'loss' | 'none' = 'none';
   let streakCount = 0;
   for (let i = rows.length - 1; i >= 0; i--) {
-    const r = rows[i].raw;
+    const r = rows[i].net;
     if (Math.abs(r) <= 1e-9) {
       if (streakType === 'none') continue;
       break;

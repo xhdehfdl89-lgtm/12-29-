@@ -57,6 +57,7 @@ export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
       if (recordingId) {
         e.preventDefault();
         e.stopPropagation();
+        e.stopImmediatePropagation();
         const res = eventToShortcutBinding(e);
         if (res.cancel) {
           setRecordingId(null);
@@ -91,6 +92,7 @@ export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
+        e.stopImmediatePropagation();
         if (conflict) {
           setConflict(null);
           return;

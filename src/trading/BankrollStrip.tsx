@@ -700,6 +700,8 @@ interface BankrollStripProps {
   setLabel?: string;
   /** Optional accent tint matching the scoreboard branch */
   accent?: 'default' | 'sky' | 'amber';
+  /** Optional round-trip fee rate (%) per side for 1x candle direction items */
+  feeRate?: number;
 }
 
 export function BankrollStrip({
@@ -708,6 +710,7 @@ export function BankrollStrip({
   mode = 'game',
   setLabel,
   accent = 'default',
+  feeRate,
 }: BankrollStripProps) {
   const cum = useCumBankroll();
   const [cumFilter, setCumFilter] = useCumBankrollFilter();
@@ -748,7 +751,10 @@ export function BankrollStrip({
     };
     const onKey = (ev: KeyboardEvent) => {
       if (ev.key === 'Escape') {
+        if (document.querySelector('[aria-modal="true"]')) return;
+        ev.preventDefault();
         ev.stopPropagation();
+        ev.stopImmediatePropagation();
         setFilterOpen(false);
       }
     };
@@ -776,7 +782,7 @@ export function BankrollStrip({
     if (Array.isArray(steps)) return steps;
     if (Array.isArray(items)) {
       return items.map((it) => {
-        const res = resolveTradeResult(it, mode === 'candle' ? 'candle' : 'game');
+        const res = resolveTradeResult(it, mode === 'candle' ? 'candle' : 'game', feeRate);
         return {
           pct: res.pct,
           liquidated: res.liquidated,
@@ -786,7 +792,7 @@ export function BankrollStrip({
       });
     }
     return [];
-  }, [steps, items, mode]);
+  }, [steps, items, mode, feeRate]);
 
   const curve = useMemo(
     () => computeSetStakeCurve(normalizedSteps, INITIAL_BANKROLL),
@@ -1114,7 +1120,7 @@ export function BankrollStrip({
             title={
               isFilteredMode
                 ? '클릭하여 기간/개수 필터 설정 열기 (선택된 기록 기준 100만원 출발 복리 계산)'
-                : '누적 판돈: 게임을 새로 시작하거나 청산·초기화해도 유지됩니다. 오직 더블클릭할 때만 100만원으로 초기화됩니다.'
+                : '누적 판돈: 새 세트나 청산 시 유지되며, Z 전체 초기화 또는 더블클릭 시 100만원으로 초기화됩니다.'
             }
             aria-label={
               isFilteredMode
@@ -1263,8 +1269,9 @@ export function BankrollStrip({
                   <span className={`font-mono-num ${cumColor}`}>{fmtWon(cum.bal)}</span>
                 </div>
                 <div className="text-[10.5px] text-slate-400">
-                  청산이나 새 세트를 시작해도 초기화되지 않습니다. 전광판의 누적 판돈을{' '}
-                  <span className="font-semibold text-[#fde047]">더블클릭</span>할 때만 100만원으로
+                  청산이나 새 세트를 시작해도 유지됩니다.{' '}
+                  <span className="font-semibold text-[#fde047]">Z 전체 초기화</span>하거나 누적 판돈을{' '}
+                  <span className="font-semibold text-[#fde047]">더블클릭</span>하면 100만원으로
                   초기화됩니다.
                 </div>
                 <div className="mt-2 flex items-center justify-between border-t border-white/[0.07] pt-2 text-[10px] text-slate-400">

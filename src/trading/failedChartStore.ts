@@ -74,7 +74,10 @@ function normalizeEntry(raw: unknown): FailedChartEntry | null {
   const viewSpan = Number(r.viewSpan);
   const viewOffset = Number(r.viewOffset);
   const origOpenTime = parseTsMs(r.origOpenTime);
-  const origPct = Number(r.origPct);
+  const origPct =
+    r.origPct !== null && r.origPct !== undefined && r.origPct !== ''
+      ? Number(r.origPct)
+      : NaN;
   const origEntry = Number(r.origEntry);
   const origLev = Number(r.origLev);
   const createdAt = parseTsMs(r.createdAt) ?? Date.now();
@@ -82,7 +85,10 @@ function normalizeEntry(raw: unknown): FailedChartEntry | null {
   const failCount = Math.max(1, Math.round(Number(r.failCount) || 1));
   const reviewCount = Math.max(0, Math.round(Number(r.reviewCount) || 0));
   const reviewWinCount = Math.max(0, Math.min(reviewCount, Math.round(Number(r.reviewWinCount) || 0)));
-  const lastReviewPct = Number(r.lastReviewPct);
+  const lastReviewPct =
+    r.lastReviewPct !== null && r.lastReviewPct !== undefined && r.lastReviewPct !== ''
+      ? Number(r.lastReviewPct)
+      : NaN;
   const lastReviewedAt = parseTsMs(r.lastReviewedAt);
 
   return {

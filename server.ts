@@ -71,7 +71,7 @@ async function fetchBinanceKlines(
   source: 'fapi' | 'spot',
   params: URLSearchParams,
   timeoutMs = 5500,
-): Promise<{ok: true; body: string} | {ok: false; status: number}> {
+): Promise<{ok: true; body: string; isEmpty: boolean} | {ok: false; status: number}> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -99,7 +99,7 @@ async function fetchBinanceKlines(
     if (!Array.isArray(parsed)) {
       return {ok: false, status: 502};
     }
-    return {ok: true, body: text};
+    return {ok: true, body: text, isEmpty: parsed.length === 0};
   } catch {
     return {ok: false, status: 502};
   } finally {
@@ -156,6 +156,10 @@ async function startServer() {
       res.status(400).json({error: '유효하지 않은 startTime 값입니다.'});
       return;
     }
+    if (rawStartTime !== null && rawEndTime !== null && rawStartTime > rawEndTime) {
+      res.status(400).json({error: 'startTime은 endTime보다 클 수 없습니다.'});
+      return;
+    }
     if (!ALLOWED_MARKETS.has(rawMarket)) {
       res.status(400).json({error: '지원하지 않는 market 값입니다.'});
       return;
@@ -189,10 +193,17 @@ async function startServer() {
     }
 
     let lastStatus = 502;
+    let emptyBody: {source: 'fapi' | 'spot'; body: string} | null = null;
     for (const source of marketOrder) {
       const result = await fetchBinanceKlines(source, search);
       if (result.ok) {
-        const isLiveTail = rawEndTime === null || limit <= 5;
+        if (result.isEmpty) {
+          emptyBody = {source, body: result.body};
+          continue;
+        }
+        const isLiveTail =
+          rawEndTime === null &&
+          (rawStartTime === null || rawStartTime > Date.now() - 86_400_000);
         const ttlMs = isLiveTail ? 12_000 : 120_000;
         setCached(cacheKey, {
           expiresAt: Date.now() + ttlMs,
@@ -209,7 +220,23 @@ async function startServer() {
       lastStatus = result.status;
     }
 
-    res.status(lastStatus >= 400 && lastStatus < 600 ? 502 : 502).json({
+    if (emptyBody) {
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('X-Kline-Source', emptyBody.source);
+      res.setHeader('X-Kline-Cache', 'MISS');
+      res.send(emptyBody.body);
+      return;
+    }
+
+    if (lastStatus === 429) {
+      res.status(429).json({
+        error: '시세 서버 요청이 너무 많습니다. 잠시 후 다시 시도해주세요.',
+      });
+      return;
+    }
+
+    res.status(502).json({
       error: '실시간 시세 서버에 연결할 수 없습니다.',
     });
   });

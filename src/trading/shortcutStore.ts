@@ -156,7 +156,7 @@ export const SHORTCUT_DEFS: ShortcutActionDef[] = [
     id: "halfClose",
     category: "게임 · 매매",
     label: "반익반본 (50% 익절 · +1% 수익 SL 이동)",
-    hint: "진입가 대비 ±1% 미만 수익 시 본절 SL 보호 · 포지션 보유 중 R 키도 지원",
+    hint: "수익률 +1% 미만 시 본절 SL 보호 · 포지션 보유 중 R 키도 지원",
     defaultBinding: { code: "KeyD", key: "d" },
   },
   {
@@ -385,7 +385,12 @@ function loadOverrides(): OverrideMap {
     for (const def of SHORTCUT_DEFS) {
       if (Object.prototype.hasOwnProperty.call(parsed, def.id)) {
         const val = (parsed as Record<string, unknown>)[def.id];
-        out[def.id] = val === null ? null : normalizeBinding(val);
+        if (val === null) {
+          out[def.id] = null;
+        } else {
+          const norm = normalizeBinding(val);
+          if (norm) out[def.id] = norm;
+        }
       }
     }
     return out;
@@ -801,7 +806,18 @@ export function resolveShortcutCommand(
 export function useShortcuts() {
   const [, setTick] = useState(0);
   useEffect(() => {
-    return subscribeShortcuts(() => setTick((t) => t + 1));
+    const unsub = subscribeShortcuts(() => setTick((t) => t + 1));
+    const onStorage = (ev: StorageEvent) => {
+      if (!ev.key || ev.key === STORAGE_KEY) {
+        cachedOverrides = loadOverrides();
+        listeners.forEach((fn) => fn());
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => {
+      unsub();
+      window.removeEventListener("storage", onStorage);
+    };
   }, []);
 
   const customizedCount = SHORTCUT_DEFS.reduce(

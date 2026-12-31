@@ -219,6 +219,7 @@ export const TrailStrategyModal: React.FC<TrailStrategyModalProps> = ({
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
+        e.stopImmediatePropagation();
         onClose();
       }
     };

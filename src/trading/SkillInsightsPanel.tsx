@@ -293,8 +293,8 @@ export function SkillInsightsPanel({
 
   const partial = useMemo(() => computePartialAnalysis(activeTrades), [activeTrades]);
   const tf = useMemo(
-    () => computeTimeframeAnalysis(activeTrades, source),
-    [activeTrades, source],
+    () => computeTimeframeAnalysis(activeTrades, source, feeRate),
+    [activeTrades, source, feeRate],
   );
   const sl = useMemo(
     () => computeSlOptimization(activeTrades, slLev, feeRate),
@@ -305,8 +305,8 @@ export function SkillInsightsPanel({
     [activeTrades, slLev, feeRate],
   );
   const trend = useMemo(
-    () => computeTrendAnalysis(activeTrades, source),
-    [activeTrades, source],
+    () => computeTrendAnalysis(activeTrades, source, feeRate),
+    [activeTrades, source, feeRate],
   );
 
   const activeSlCand = useMemo(() => {
@@ -486,6 +486,12 @@ export function SkillInsightsPanel({
           {label: '1H 역추세', count: trend.h1Counter.count, wr: trend.h1Counter.wr, avgPct: trend.h1Counter.avgPct, pf: trend.h1Counter.pf},
           {label: '4H 추세추종', count: trend.h4Follow.count, wr: trend.h4Follow.wr, avgPct: trend.h4Follow.avgPct, pf: trend.h4Follow.pf},
           {label: '4H 역추세', count: trend.h4Counter.count, wr: trend.h4Counter.wr, avgPct: trend.h4Counter.avgPct, pf: trend.h4Counter.pf},
+          ...(trend.d1Follow.count > 0 || trend.d1Counter.count > 0
+            ? [
+                {label: '1D 추세추종', count: trend.d1Follow.count, wr: trend.d1Follow.wr, avgPct: trend.d1Follow.avgPct, pf: trend.d1Follow.pf},
+                {label: '1D 역추세', count: trend.d1Counter.count, wr: trend.d1Counter.wr, avgPct: trend.d1Counter.avgPct, pf: trend.d1Counter.pf},
+              ]
+            : []),
         ],
       },
     };
@@ -1370,11 +1376,13 @@ export function SkillInsightsPanel({
               />
             </div>
 
-            {/* 1H / 4H × Trend Cross Matrix */}
+            {/* 1H / 4H / 1D × Trend Cross Matrix */}
             {(trend.h1Follow.count > 0 ||
               trend.h1Counter.count > 0 ||
               trend.h4Follow.count > 0 ||
-              trend.h4Counter.count > 0) && (
+              trend.h4Counter.count > 0 ||
+              trend.d1Follow.count > 0 ||
+              trend.d1Counter.count > 0) && (
               <div className="rounded-lg border border-slate-800/80 bg-[#080c14] overflow-hidden">
                 <div className="px-2.5 py-1.5 border-b border-slate-800/80 text-[10px] font-semibold text-slate-300">
                   타임프레임 × 추세 교차 매트릭스
@@ -1395,6 +1403,12 @@ export function SkillInsightsPanel({
                       {label: '1H 역추세', st: trend.h1Counter, c: 'text-[#ff7589]'},
                       {label: '4H 추세추종', st: trend.h4Follow, c: 'text-[#4fffb0]'},
                       {label: '4H 역추세', st: trend.h4Counter, c: 'text-[#fcd34d]'},
+                      ...(trend.d1Follow.count > 0 || trend.d1Counter.count > 0
+                        ? [
+                            {label: '1D 추세추종', st: trend.d1Follow, c: 'text-[#4fffb0]'},
+                            {label: '1D 역추세', st: trend.d1Counter, c: 'text-[#fcd34d]'},
+                          ]
+                        : []),
                     ].map(({label, st, c}) => (
                       <tr key={label}>
                         <td className={`py-1.5 px-2 font-semibold ${c}`}>{label}</td>

@@ -164,13 +164,10 @@ export function CandleDirectionPanel({
         <div className="grid grid-cols-5 sm:grid-cols-10 gap-1">
           {Array.from({length: target}, (_, i) => {
             const it = items[i];
-            const res = it ? resolveTradeResult(it, 'candle') : null;
+            const res = it ? resolveTradeResult(it, 'candle', feeRate) : null;
             const liq = !!(res?.liquidated || (it && isLiquidatedTrade(it)));
-            const dispPct = it
-              ? res?.isCandleTrailing
-                ? res.pct
-                : fmt1x(it)
-              : 0;
+            const dispPct = it && res ? res.pct : 0;
+            const rawMove = it ? fmt1x(it) : 0;
             const isFlat =
               !!it &&
               !liq &&
@@ -186,7 +183,7 @@ export function CandleDirectionPanel({
                 key={i}
                 title={
                   it
-                    ? `#${i + 1} ${it.side === 'LONG' ? '롱' : '숏'} ${liq ? '강제청산 -100.00%' : fmtSigned(dispPct)}`
+                    ? `#${i + 1} ${it.side === 'LONG' ? '롱' : '숏'} ${liq ? '강제청산 -100.00%' : res?.isCandleTrailing ? fmtSigned(dispPct) : `${fmtSigned(dispPct)} (수수료 차감 · 순수 ${fmtSigned(rawMove)})`}`
                     : `#${i + 1} 대기`
                 }
                 className={`h-6 rounded flex items-center justify-center font-mono-num text-[10px] font-bold border ${
@@ -389,7 +386,7 @@ export function CandleDirectionPanel({
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
             <div className="rounded-xl border border-slate-800 bg-[#0b101b] p-3">
               <div className="text-[10.5px] font-semibold text-slate-400">
-                순수 방향 적중률
+                방향 적중률 (수수료 차감)
               </div>
               <div
                 className={`mt-1 font-mono-num text-xl font-black leading-none ${
@@ -420,7 +417,7 @@ export function CandleDirectionPanel({
 
             <div className="rounded-xl border border-slate-800 bg-[#0b101b] p-3">
               <div className="text-[10.5px] font-semibold text-slate-400">
-                평균 방향 수익 (1x)
+                평균 수익률 (1x · 수수료 차감)
               </div>
               <div
                 className={`mt-1 font-mono-num text-xl font-black leading-none ${
@@ -479,9 +476,9 @@ export function CandleDirectionPanel({
             <div className="space-y-1">
               {recent.map(({it, num}) => {
                 const isL = it.side === 'LONG';
-                const res = resolveTradeResult(it, 'candle');
+                const res = resolveTradeResult(it, 'candle', feeRate);
                 const liq = res.liquidated || isLiquidatedTrade(it);
-                const dispPct = res.isCandleTrailing ? res.pct : fmt1x(it);
+                const dispPct = res.pct;
                 const isFlat =
                   !liq && !res.isCandleTrailing && Math.abs(dispPct) <= 1e-9;
                 const isWin =

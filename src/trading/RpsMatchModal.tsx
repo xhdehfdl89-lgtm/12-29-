@@ -1,22 +1,21 @@
 import {useEffect, useMemo, useRef, useState} from 'react';
-import {Check, Copy, Play, Sparkles, Trophy, X} from 'lucide-react';
+import {Check, Copy, Play, Trophy, X} from 'lucide-react';
 import {resolveTradeResult, type TradeLike} from './skillInsights';
 import {type ReportContext} from './reportExporter';
 import {buildAiPromptText} from './aiPromptBuilder';
 import {FloatingResultFrame} from './FloatingResultFrame';
 import {
   INITIAL_BANKROLL,
+  computeFilteredCumBankroll,
   computeSetStakeCurve,
   fmtWon,
   fmtWonCompact,
   fmtWonCompactSigned,
 } from './bankrollStore';
 import {
-  BankrollViewToggle,
-  StakeGrowthChart,
-  StakeStepLadder,
-  useBankrollViewMode,
   useCumBankroll,
+  useCumBankrollFilter,
+  useCumHistoryTrades,
 } from './BankrollStrip';
 
 export type RpsMode = 'game' | 'candle';
@@ -27,6 +26,7 @@ export interface RpsMatchSummary {
   items: TradeLike[];
   wins: number;
   losses: number;
+  flats: number;
   cumPct: number;
   avgPct: number;
   verdict: 'sweep' | 'win' | 'loss' | 'bust';
@@ -42,6 +42,7 @@ export function computeRpsMatch(
   trades: TradeLike[],
   mode: RpsMode,
   matchIndexFromZero?: number,
+  feeRate?: number,
 ): RpsMatchSummary | null {
   const n = Array.isArray(trades) ? trades.length : 0;
   const totalMatches = Math.floor(n / RPS_SET_SIZE);
@@ -54,8 +55,9 @@ export function computeRpsMatch(
     let w = 0;
     let eqChunk = 1;
     for (const it of chunk) {
-      const res = resolveTradeResult(it, mode);
-      if (res.won) w += 1;
+      const res = resolveTradeResult(it, mode, feeRate);
+      const isDirFlat = res.isDirectionOnly && !res.liquidated && Math.abs(res.pct) <= 1e-9;
+      if (!isDirFlat && res.won) w += 1;
       eqChunk = Math.max(0, eqChunk * (1 + res.pct / 100));
     }
     if (w >= 6 || (w === 5 && eqChunk >= 1)) matchWins += 1;
@@ -69,13 +71,16 @@ export function computeRpsMatch(
   const items = trades.slice(idx * RPS_SET_SIZE, idx * RPS_SET_SIZE + RPS_SET_SIZE);
   let wins = 0;
   let losses = 0;
+  let flats = 0;
   let eq = 1;
   let sum = 0;
   for (const it of items) {
-    const res = resolveTradeResult(it, mode);
+    const res = resolveTradeResult(it, mode, feeRate);
+    const isDirFlat = res.isDirectionOnly && !res.liquidated && Math.abs(res.pct) <= 1e-9;
     sum += res.pct;
     eq = Math.max(0, eq * (1 + res.pct / 100));
-    if (res.won) wins += 1;
+    if (isDirFlat) flats += 1;
+    else if (res.won) wins += 1;
     else losses += 1;
   }
 
@@ -95,6 +100,7 @@ export function computeRpsMatch(
     items,
     wins,
     losses,
+    flats,
     cumPct,
     avgPct: items.length ? sum / items.length : 0,
     verdict,
@@ -114,6 +120,7 @@ interface RpsMatchBannerProps {
   onCopied?: (msg: string) => void;
   manualTrigger?: {mode: RpsMode; seq: number} | null;
   onOpenChange?: (open: boolean) => void;
+  onResultOpened?: (info: {mode: RpsMode; matchNum: number}) => void;
   suppressed?: boolean;
 }
 
@@ -151,6 +158,7 @@ export function RpsMatchWatcherModal({
   onCopied,
   manualTrigger,
   onOpenChange,
+  onResultOpened,
   suppressed = false,
 }: RpsMatchBannerProps) {
   const prevGameLenRef = useRef<number | null>(null);
@@ -158,15 +166,25 @@ export function RpsMatchWatcherModal({
   const lastSeqRef = useRef<number>(0);
 
   const cumBankroll = useCumBankroll();
-  const [bankrollViewMode, setBankrollViewMode] = useBankrollViewMode();
+  const [cumFilter] = useCumBankrollFilter();
+  const historyTrades = useCumHistoryTrades();
+  const filteredCum = useMemo(
+    () => computeFilteredCumBankroll(historyTrades, cumFilter, INITIAL_BANKROLL),
+    [historyTrades, cumFilter],
+  );
+  const isFilteredCum = cumFilter.mode !== 'manual';
+  const displayCumBal = isFilteredCum ? filteredCum.bal : cumBankroll.bal;
+  const displayCumLabel = isFilteredCum ? `누적 (${filteredCum.shortLabel})` : '누적 판돈';
   const [openSummary, setOpenSummary] = useState<RpsMatchSummary | null>(null);
-  const [hoverStep, setHoverStep] = useState<number | null>(null);
   const [copied, setCopied] = useState(false);
   const openedAtRef = useRef<number>(0);
+  const notifiedSummaryRef = useRef<RpsMatchSummary | null>(null);
   const nextGameRef = useRef(onStartNextGame);
   const nextCandleRef = useRef(onStartNextCandle);
+  const onResultOpenedRef = useRef(onResultOpened);
   nextGameRef.current = onStartNextGame;
   nextCandleRef.current = onStartNextCandle;
+  onResultOpenedRef.current = onResultOpened;
 
   // Detect NEW completion of a 10-round set (never fires on initial mount, delete, or bulk import)
   useEffect(() => {
@@ -178,13 +196,13 @@ export function RpsMatchWatcherModal({
     const prevLen = prevGameLenRef.current;
     prevGameLenRef.current = curLen;
     if (curLen - prevLen === 1 && curLen >= RPS_SET_SIZE && curLen % RPS_SET_SIZE === 0) {
-      const s = computeRpsMatch(gameTrades, 'game');
+      const s = computeRpsMatch(gameTrades, 'game', undefined, reportCtx.feeRate);
       if (s) {
         setCopied(false);
         setOpenSummary(s);
       }
     }
-  }, [gameTrades]);
+  }, [gameTrades, reportCtx.feeRate]);
 
   useEffect(() => {
     const curLen = candleTrades.length;
@@ -195,31 +213,39 @@ export function RpsMatchWatcherModal({
     const prevLen = prevCandleLenRef.current;
     prevCandleLenRef.current = curLen;
     if (curLen - prevLen === 1 && curLen >= RPS_SET_SIZE && curLen % RPS_SET_SIZE === 0) {
-      const s = computeRpsMatch(candleTrades, 'candle');
+      const s = computeRpsMatch(candleTrades, 'candle', undefined, reportCtx.feeRate);
       if (s) {
         setCopied(false);
         setOpenSummary(s);
       }
     }
-  }, [candleTrades]);
+  }, [candleTrades, reportCtx.feeRate]);
 
   // Manual reopen from right wing tracker
   useEffect(() => {
     if (!manualTrigger || manualTrigger.seq === lastSeqRef.current) return;
     lastSeqRef.current = manualTrigger.seq;
     const list = manualTrigger.mode === 'candle' ? candleTrades : gameTrades;
-    const s = computeRpsMatch(list, manualTrigger.mode);
+    const s = computeRpsMatch(list, manualTrigger.mode, undefined, reportCtx.feeRate);
     if (s) {
       setCopied(false);
       setOpenSummary(s);
     }
-  }, [manualTrigger, gameTrades, candleTrades]);
+  }, [manualTrigger, gameTrades, candleTrades, reportCtx.feeRate]);
 
   const onOpenChangeRef = useRef(onOpenChange);
   onOpenChangeRef.current = onOpenChange;
   useEffect(() => {
     onOpenChangeRef.current?.(!!openSummary);
-  }, [openSummary]);
+    if (!openSummary) {
+      notifiedSummaryRef.current = null;
+      return;
+    }
+    if (!suppressed && notifiedSummaryRef.current !== openSummary) {
+      notifiedSummaryRef.current = openSummary;
+      onResultOpenedRef.current?.({mode: openSummary.mode, matchNum: openSummary.matchNum});
+    }
+  }, [openSummary, suppressed]);
 
   // Keyboard shortcuts while result panel is open (capture phase blocks background chart handlers)
   useEffect(() => {
@@ -252,7 +278,7 @@ export function RpsMatchWatcherModal({
         e.preventDefault();
         e.stopPropagation();
         e.stopImmediatePropagation();
-        // Guard against key-repeat / instant skip when Space ended the 3rd trade reveal
+        // Guard against key-repeat / instant skip when Space ended the last trade reveal
         if (e.repeat || performance.now() - openedAtRef.current < 220) return;
         const mode = openSummary.mode;
         setOpenSummary(null);
@@ -264,22 +290,11 @@ export function RpsMatchWatcherModal({
     return () => window.removeEventListener('keydown', onKey, true);
   }, [openSummary, suppressed]);
 
-  const totalAll = useMemo(() => {
-    return (
-      (reportCtx.realTrades?.length || 0) +
-      (reportCtx.virtualTrades?.length || 0) +
-      (reportCtx.reviewTrades?.length || 0) +
-      (reportCtx.gameTrades?.length || 0) +
-      (reportCtx.liquidatedSets?.reduce((s, x) => s + (x?.items?.length || 0), 0) || 0) +
-      (reportCtx.candleTrades?.length || 0)
-    );
-  }, [reportCtx]);
-
   const setCurve = useMemo(() => {
     if (!openSummary) return null;
     return computeSetStakeCurve(
       openSummary.items.map((it) => {
-        const res = resolveTradeResult(it, openSummary.mode);
+        const res = resolveTradeResult(it, openSummary.mode, reportCtx.feeRate);
         return {
           pct: res.pct,
           liquidated: res.liquidated,
@@ -289,44 +304,66 @@ export function RpsMatchWatcherModal({
       }),
       INITIAL_BANKROLL,
     );
-  }, [openSummary]);
+  }, [openSummary, reportCtx.feeRate]);
 
   if (!openSummary || !setCurve) return null;
 
   const isWin = openSummary.verdict === 'sweep' || openSummary.verdict === 'win';
+  const scoreTxt =
+    openSummary.flats > 0
+      ? `${openSummary.wins}승 ${openSummary.losses}패 ${openSummary.flats}무`
+      : `${openSummary.wins}승 ${openSummary.losses}패`;
   const verdictTitle =
     openSummary.verdict === 'sweep'
       ? openSummary.wins === RPS_SET_SIZE
-        ? `퍼펙트! (${openSummary.wins} : ${openSummary.losses})`
-        : `압승! (${openSummary.wins} : ${openSummary.losses})`
+        ? `퍼펙트 · ${scoreTxt}`
+        : `압승 · ${scoreTxt}`
       : openSummary.verdict === 'win'
-        ? `승리! (${openSummary.wins} : ${openSummary.losses})`
+        ? `승리 · ${scoreTxt}`
         : openSummary.verdict === 'loss'
-          ? `패배 (${openSummary.wins} : ${openSummary.losses})`
-          : `완패 (${openSummary.wins} : ${openSummary.losses})`;
+          ? `패배 · ${scoreTxt}`
+          : `완패 · ${scoreTxt}`;
   const verdictSub =
     openSummary.verdict === 'sweep'
-      ? `${openSummary.wins}승 압도적 세트! 이 감각 그대로 데이터가 쌓였습니다.`
+      ? '압도적인 흐름으로 이번 세트를 마무리했습니다.'
       : openSummary.verdict === 'win'
-        ? '10판 세트에서 이겼습니다! 한 세트씩 누적하면 큰 데이터가 됩니다.'
+        ? '플러스 수익 흐름으로 1세트를 마감했습니다.'
         : openSummary.verdict === 'loss'
-          ? '아쉽지만 좋은 복기 데이터 10건이 저장됐습니다.'
-          : '잠깐 숨 고르고, 왜 털렸는지 AI 멘토에게 물어보세요.';
+          ? '아쉽게 밀렸지만 복기용 세트 기록이 저장됐습니다.'
+          : '잠깐 호흡을 고르고 진입 기준을 점검해 보세요.';
 
-  const aiTarget = totalAll < 30 ? 30 : totalAll < 60 ? 60 : 100;
-  const aiProgressPct = Math.min(100, Math.round((totalAll / aiTarget) * 100));
-  const aiReady = totalAll >= 30;
+  const cumPctDigits = Math.abs(openSummary.cumPct) >= 100 ? 0 : 1;
+  const cumBankrollDiff = displayCumBal - INITIAL_BANKROLL;
+
+  const catForCopy = openSummary.mode === 'candle' ? 'candle' : 'game';
+  const totalForCopy =
+    openSummary.mode === 'candle'
+      ? (reportCtx.candleTrades || []).length
+      : (reportCtx.gameTrades || []).length +
+        (reportCtx.liquidatedSets || []).reduce(
+          (sum, s) => sum + ((s?.items || []).length || 0),
+          0,
+        );
+  const useRecent100 = totalForCopy >= 100;
 
   const handleCopyPrompt = async () => {
-    const cat = openSummary.mode === 'candle' ? 'candle' : 'game';
-    const res = buildAiPromptText('all', cat, reportCtx, {
+    const modeLabel = openSummary.mode === 'candle' ? '봉판단' : '랜덤';
+    const res = buildAiPromptText('all', catForCopy, reportCtx, {
       maxTrades: 'all',
       tone: 'action',
+      density: 'digest',
+      slice: useRecent100
+        ? {mode: 'recent', recentCount: 100}
+        : {mode: 'all'},
     });
     const ok = await copyTextSafe(res.text);
     if (ok) {
       setCopied(true);
-      onCopied?.(`누적 ${res.count}건 AI 멘토 종합 질문 복사 완료!`);
+      onCopied?.(
+        useRecent100
+          ? `${modeLabel} 최근 100건 통합 % AI 진단 복사 완료!`
+          : `${modeLabel} 누적 ${res.count}건 통합 % AI 진단 복사 완료 (100건 미만 주의)`,
+      );
       window.setTimeout(() => setCopied(false), 2000);
     }
   };
@@ -341,11 +378,11 @@ export function RpsMatchWatcherModal({
   return (
     <FloatingResultFrame
       ariaLabel="10판 세트 결과 패널"
-      zIndexClass="z-50"
+      zIndexClass="z-40"
       storageKey="trading_rps_set10_layout_v1"
       syncEvent="trading-rps-set10-layout"
-      defaultWidth={356}
-      minWidth={268}
+      defaultWidth={332}
+      minWidth={260}
       accentGradient={
         isWin
           ? 'radial-gradient(320px 140px at 50% 0%, rgba(0, 230, 138, 0.14), transparent 72%)'
@@ -355,7 +392,7 @@ export function RpsMatchWatcherModal({
         <>
           <Trophy className={`w-3.5 h-3.5 shrink-0 ${isWin ? 'text-[#f0b44c]' : 'text-[#ff3855]'}`} />
           <span className="text-[11px] font-bold tracking-[-0.015em] text-[#eef2f7] truncate">
-            {openSummary.mode === 'candle' ? '봉판단' : '랜덤'} · 10판 세트 #{openSummary.matchNum}
+            {openSummary.mode === 'candle' ? '봉판단' : '랜덤'} · 세트 #{openSummary.matchNum}
           </span>
         </>
       }
@@ -363,11 +400,11 @@ export function RpsMatchWatcherModal({
       closeTitle="결과 패널 닫기 (Esc)"
       closeIcon={<X className="w-3.5 h-3.5" />}
       body={
-        <div className="space-y-3">
-          {/* Verdict */}
+        <div className="space-y-3 py-0.5">
+          {/* Overall Verdict */}
           <div className="text-center space-y-1">
             <div
-              className={`text-[24px] font-extrabold leading-none tracking-[-0.03em] font-mono-num ${
+              className={`text-[23px] font-extrabold leading-none tracking-[-0.03em] font-mono-num ${
                 isWin ? 'text-[#00e68a]' : 'text-[#ff3855]'
               }`}
             >
@@ -376,137 +413,45 @@ export function RpsMatchWatcherModal({
             <p className="text-[11px] leading-snug text-slate-400">{verdictSub}</p>
           </div>
 
-          {/* 10-Round Set Cards (5x2) */}
-          <div className="grid grid-cols-5 gap-1">
-            {openSummary.items.map((it, i) => {
-              const res = resolveTradeResult(it, openSummary.mode);
-              const p = res.pct;
-              const won = res.won;
-              const sideTxt = String(it.side || '').toUpperCase() === 'SHORT' ? '↓' : '↑';
-              return (
-                <div
-                  key={it.id || i}
-                  title={`#${i + 1} ${String(it.side || '')} ${String(it.tf || '').toUpperCase()} ${p >= 0 ? '+' : ''}${p.toFixed(2)}%`}
-                  className={`rounded-lg border px-1 py-1.5 text-center space-y-0.5 ${
-                    won
-                      ? 'border-[#00e68a]/35 bg-[#00e68a]/[0.07]'
-                      : 'border-[#ff3855]/32 bg-[#ff3855]/[0.07]'
-                  }`}
-                >
-                  <div className="text-[9px] font-medium text-slate-400">#{i + 1}</div>
-                  <div
-                    className={`text-xs font-extrabold leading-none ${
-                      won ? 'text-[#00e68a]' : 'text-[#ff3855]'
-                    }`}
-                  >
-                    {won ? '승' : '패'}
-                  </div>
-                  <div className="font-mono-num text-[9.5px] font-bold text-[#eef2f7] truncate">
-                    {p >= 0 ? '+' : ''}
-                    {p.toFixed(1)}%
-                  </div>
-                  <div className="text-[8.5px] text-slate-400 truncate">
-                    {sideTxt}
-                    {String(it.tf || '').toUpperCase()}
-                    {res.liquidated ? '·청' : ''}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
-          {/* 10-Trade Percentage Results (Switchable Ladder / Bar Graph) */}
-          <div className="space-y-2 border-t border-white/[0.08] pt-2.5">
-            <div className="flex items-center justify-between gap-2 text-[10.5px] tabular-nums">
-              <div className="min-w-0 truncate font-semibold text-slate-300">
-                1~10판 수익률(%) · 100만 →{' '}
-                <span
-                  className={`font-mono-num font-extrabold ${
-                    setCurve.deltaWon >= 0 ? 'text-[#00e68a]' : 'text-[#ff3855]'
-                  }`}
-                >
-                  {fmtWon(setCurve.currentBal)}
-                </span>{' '}
-                <span
-                  className={`font-mono-num text-[10px] font-bold ${
-                    setCurve.deltaWon >= 0 ? 'text-[#4fffb0]' : 'text-[#ff7589]'
-                  }`}
-                >
-                  ({fmtWonCompactSigned(setCurve.deltaWon)})
-                </span>
-              </div>
-              <BankrollViewToggle mode={bankrollViewMode} onChange={setBankrollViewMode} />
-            </div>
-            {bankrollViewMode === 'steps' ? (
-              <StakeStepLadder
-                curve={setCurve}
-                layout="modal"
-                hoverIdx={hoverStep}
-                onHoverIdxChange={setHoverStep}
-              />
-            ) : (
-              <StakeGrowthChart
-                curve={setCurve}
-                height={88}
-                compact
-                hoverIdx={hoverStep}
-                onHoverIdxChange={setHoverStep}
-              />
-            )}
-          </div>
-
-          {/* Stats Row — clean hairline dividers */}
-          <div className="grid grid-cols-3 divide-x divide-white/[0.08] py-2 border-y border-white/[0.08] text-center font-mono-num">
-            <div>
-              <div className="text-[9px] font-sans text-slate-500">10판 복리</div>
+          {/* Concise Overall Summary (3 Key Metrics Only) */}
+          <div className="grid grid-cols-3 divide-x divide-white/[0.08] py-2.5 border-y border-white/[0.08] text-center font-mono-num">
+            <div className="px-1" title={`100만 → ${fmtWon(setCurve.currentBal)}`}>
+              <div className="text-[10px] font-sans text-slate-400">세트 수익</div>
               <div
-                className={`text-[12px] font-bold mt-0.5 ${
+                className={`text-[15px] font-extrabold mt-0.5 leading-tight ${
                   openSummary.cumPct >= 0 ? 'text-[#00e68a]' : 'text-[#ff3855]'
                 }`}
               >
                 {openSummary.cumPct >= 0 ? '+' : ''}
-                {openSummary.cumPct.toFixed(2)}%
+                {openSummary.cumPct.toFixed(cumPctDigits)}%
+              </div>
+              <div className="text-[9.5px] text-slate-400 mt-0.5 truncate">
+                {fmtWonCompact(setCurve.currentBal)}
               </div>
             </div>
-            <div>
-              <div className="text-[9px] font-sans text-slate-500">누적 판돈</div>
+
+            <div className="px-1" title={fmtWon(displayCumBal)}>
+              <div className="text-[10px] font-sans text-slate-400 truncate">{displayCumLabel}</div>
               <div
-                className={`text-[12px] font-bold mt-0.5 ${
-                  cumBankroll.bal >= INITIAL_BANKROLL
-                    ? 'text-[#f0b44c]'
-                    : 'text-[#ff3855]'
+                className={`text-[15px] font-extrabold mt-0.5 leading-tight ${
+                  displayCumBal >= INITIAL_BANKROLL ? 'text-[#f0b44c]' : 'text-[#ff3855]'
                 }`}
-                title={fmtWon(cumBankroll.bal)}
               >
-                {fmtWonCompact(cumBankroll.bal)}
+                {fmtWonCompact(displayCumBal)}
+              </div>
+              <div className="text-[9.5px] text-slate-400 mt-0.5 truncate">
+                {cumBankrollDiff === 0 ? '원금' : fmtWonCompactSigned(cumBankrollDiff)}
               </div>
             </div>
-            <div>
-              <div className="text-[9px] font-sans text-slate-500">통산 전적</div>
-              <div className="text-[12px] font-bold text-[#eef2f7] mt-0.5">
+
+            <div className="px-1">
+              <div className="text-[10px] font-sans text-slate-400">통산 전적</div>
+              <div className="text-[15px] font-extrabold text-[#eef2f7] mt-0.5 leading-tight">
                 {openSummary.matchWins}승 {openSummary.matchLosses}패
               </div>
-            </div>
-          </div>
-
-          {/* AI Mentor Progress Bar */}
-          <div className="space-y-1.5 px-0.5">
-            <div className="flex items-center justify-between text-[10px]">
-              <span className="inline-flex items-center gap-1 font-medium text-slate-300">
-                <Sparkles className="w-3 h-3 text-[#38bdf8] shrink-0" />
-                {aiReady ? 'AI 멘토 분석 준비 완료' : `분석까지 ${aiTarget - totalAll}회 남음`}
-              </span>
-              <span className="font-mono-num text-[9.5px] text-slate-400">
-                {totalAll}/{aiTarget}
-              </span>
-            </div>
-            <div className="h-1.5 w-full rounded-full bg-white/[0.07] overflow-hidden">
-              <div
-                className={`h-full rounded-full ${
-                  aiReady ? 'bg-[#00e68a]' : 'bg-[#38bdf8]'
-                }`}
-                style={{width: `${aiProgressPct}%`}}
-              />
+              <div className="text-[9.5px] text-slate-400 mt-0.5 truncate">
+                총 {openSummary.totalMatches}세트
+              </div>
             </div>
           </div>
         </div>
@@ -535,7 +480,7 @@ export function RpsMatchWatcherModal({
               ) : (
                 <>
                   <Copy className="w-3 h-3" />
-                  AI 질문 복사
+                  {useRecent100 ? '최근 100건 AI 복사' : '누적 % AI 복사'}
                 </>
               )}
             </button>
