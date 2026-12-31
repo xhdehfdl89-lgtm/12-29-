@@ -1,21 +1,35 @@
 import {useEffect, useId, useMemo, useRef, useState} from 'react';
+import {Calendar, SlidersHorizontal, TrendingDown, TrendingUp, X} from 'lucide-react';
 import {
+  BANKROLL_FILTER_EVENT,
+  BANKROLL_FILTER_KEY,
   BANKROLL_SET_SIZE,
+  BANKROLL_SOURCES_EVENT,
   BANKROLL_STORAGE_KEY,
   BANKROLL_SYNC_EVENT,
   type BankrollState,
+  type CumBankrollFilter,
+  type CumBankrollFilterMode,
+  type CumBankrollScope,
+  type CumHistoryTrade,
   INITIAL_BANKROLL,
   type StakeCurveResult,
   type StakeStepComputed,
   type StakeStepInput,
+  computeFilteredCumBankroll,
   computeSetStakeCurve,
   fmtPctSigned,
   fmtWon,
   fmtWonCompact,
   fmtWonCompactSigned,
   fmtWonSigned,
+  getCumTradeSources,
   loadCumBankroll,
+  loadCumBankrollFilter,
   resetCumBankroll,
+  saveCumBankrollFilter,
+  shiftLocalDateKey,
+  toLocalDateKey,
 } from './bankrollStore';
 import {type TradeLike, resolveTradeResult} from './skillInsights';
 
@@ -101,6 +115,125 @@ export function useCumBankroll(): BankrollState {
   }, []);
 
   return state;
+}
+
+export function useCumBankrollFilter(): [
+  CumBankrollFilter,
+  (patch: Partial<CumBankrollFilter>) => void,
+] {
+  const [filter, setFilter] = useState<CumBankrollFilter>(() => loadCumBankrollFilter());
+
+  useEffect(() => {
+    const onCustom = (ev: Event) => {
+      const detail = (ev as CustomEvent<CumBankrollFilter>).detail;
+      if (detail && detail.mode) setFilter(detail);
+      else setFilter(loadCumBankrollFilter());
+    };
+    const onStorage = (ev: StorageEvent) => {
+      if (!ev.key || ev.key === BANKROLL_FILTER_KEY) {
+        setFilter(loadCumBankrollFilter());
+      }
+    };
+    window.addEventListener(BANKROLL_FILTER_EVENT, onCustom);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener(BANKROLL_FILTER_EVENT, onCustom);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
+
+  const update = (patch: Partial<CumBankrollFilter>) => {
+    const saved = saveCumBankrollFilter(patch);
+    setFilter(saved);
+  };
+
+  return [filter, update];
+}
+
+export function useCumHistoryTrades(): CumHistoryTrade[] {
+  const [list, setList] = useState<CumHistoryTrade[]>(() => getCumTradeSources());
+
+  useEffect(() => {
+    const sync = () => setList(getCumTradeSources());
+    window.addEventListener(BANKROLL_SOURCES_EVENT, sync);
+    sync();
+    return () => window.removeEventListener(BANKROLL_SOURCES_EVENT, sync);
+  }, []);
+
+  return list;
+}
+
+const SCOPE_LABELS: Record<CumBankrollScope, string> = {
+  all: '전체 통합',
+  game: '게임만',
+  candle: '방향연습',
+  review: '복기만',
+};
+
+const SCOPE_SHORT: Record<CumBankrollScope, string> = {
+  all: '전체',
+  game: '게임',
+  candle: '방향',
+  review: '복기',
+};
+
+const RECENT_PRESETS = [50, 100, 200, 300, 500];
+
+function CumSparkline({points, isPositive}: {points: number[]; isPositive: boolean}) {
+  const id = useId().replace(/:/g, '');
+  const W = 280;
+  const H = 48;
+  const padX = 4;
+  const padY = 6;
+  const safePts = points.length >= 2 ? points : [INITIAL_BANKROLL, INITIAL_BANKROLL];
+  let minV = INITIAL_BANKROLL;
+  let maxV = INITIAL_BANKROLL;
+  for (const p of safePts) {
+    if (p < minV) minV = p;
+    if (p > maxV) maxV = p;
+  }
+  const span = Math.max(INITIAL_BANKROLL * 0.05, maxV - minV);
+  const lo = minV - span * 0.08;
+  const hi = maxV + span * 0.08;
+  const denom = Math.max(1, hi - lo);
+  const toX = (i: number) => padX + (i / (safePts.length - 1)) * (W - padX * 2);
+  const toY = (v: number) => padY + ((hi - v) / denom) * (H - padY * 2);
+
+  const baseY = toY(INITIAL_BANKROLL);
+  const lineD = safePts
+    .map((v, i) => `${i === 0 ? 'M' : 'L'}${toX(i).toFixed(1)},${toY(v).toFixed(1)}`)
+    .join(' ');
+  const areaD = `${lineD} L${toX(safePts.length - 1).toFixed(1)},${(H - padY).toFixed(1)} L${toX(0).toFixed(1)},${(H - padY).toFixed(1)} Z`;
+  const lastX = toX(safePts.length - 1);
+  const lastY = toY(safePts[safePts.length - 1]);
+  const stroke = isPositive ? '#00e68a' : '#ff3855';
+
+  return (
+    <svg
+      viewBox={`0 0 ${W} ${H}`}
+      className="block h-[48px] w-full rounded-[6px] border border-white/[0.06] bg-[#06090f]"
+      aria-label="선택 기간 누적 판돈 추이"
+    >
+      <defs>
+        <linearGradient id={`spk-${id}`} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor={stroke} stopOpacity="0.28" />
+          <stop offset="100%" stopColor={stroke} stopOpacity="0.02" />
+        </linearGradient>
+      </defs>
+      <line
+        x1={padX}
+        y1={baseY}
+        x2={W - padX}
+        y2={baseY}
+        stroke="rgba(148,163,184,0.32)"
+        strokeDasharray="3 3"
+        strokeWidth={1}
+      />
+      <path d={areaD} fill={`url(#spk-${id})`} />
+      <path d={lineD} fill="none" stroke={stroke} strokeWidth={1.8} strokeLinejoin="round" />
+      <circle cx={lastX} cy={lastY} r={2.6} fill={isPositive ? '#4fffb0' : '#ff7589'} />
+    </svg>
+  );
 }
 
 interface BankrollViewToggleProps {
@@ -577,6 +710,13 @@ export function BankrollStrip({
   accent = 'default',
 }: BankrollStripProps) {
   const cum = useCumBankroll();
+  const [cumFilter, setCumFilter] = useCumBankrollFilter();
+  const historyTrades = useCumHistoryTrades();
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [customCountInput, setCustomCountInput] = useState(() =>
+    String(cumFilter.recentCount || 100),
+  );
+  const cumBoxRef = useRef<HTMLDivElement | null>(null);
   const [viewMode, setViewMode] = useBankrollViewMode();
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const [setFlash, setSetFlash] = useState(false);
@@ -588,6 +728,49 @@ export function BankrollStrip({
   const prevCumRef = useRef<number | null>(null);
   const noticeTimerRef = useRef<number | null>(null);
   const hintTimerRef = useRef<number | null>(null);
+
+  const filteredCum = useMemo(
+    () => computeFilteredCumBankroll(historyTrades, cumFilter, INITIAL_BANKROLL),
+    [historyTrades, cumFilter],
+  );
+  const isFilteredMode = cumFilter.mode !== 'manual';
+
+  useEffect(() => {
+    setCustomCountInput(String(cumFilter.recentCount || 100));
+  }, [cumFilter.recentCount]);
+
+  useEffect(() => {
+    if (!filterOpen) return;
+    const onDown = (ev: MouseEvent) => {
+      if (cumBoxRef.current && !cumBoxRef.current.contains(ev.target as Node)) {
+        setFilterOpen(false);
+      }
+    };
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        ev.stopPropagation();
+        setFilterOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey, true);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey, true);
+    };
+  }, [filterOpen]);
+
+  const scopeCounts = useMemo(() => {
+    let game = 0;
+    let review = 0;
+    let candle = 0;
+    for (const t of historyTrades) {
+      if (t.mode === 'game') game++;
+      else if (t.mode === 'review') review++;
+      else if (t.mode === 'candle') candle++;
+    }
+    return {all: historyTrades.length, game, review, candle};
+  }, [historyTrades]);
 
   const normalizedSteps = useMemo<StakeStepInput[]>(() => {
     if (Array.isArray(steps)) return steps;
@@ -633,19 +816,25 @@ export function BankrollStrip({
     }
   }, [curve.steps.length, curve.currentBal]);
 
+  const displayCumBal = isFilteredMode ? filteredCum.bal : cum.bal;
+  const displayCumPeak = isFilteredMode ? filteredCum.peak : cum.peak;
+  const displayCumTrades = isFilteredMode ? filteredCum.trades : cum.trades;
+  const displayCumWins = isFilteredMode ? filteredCum.wins : cum.wins;
+  const displayCumLosses = isFilteredMode ? filteredCum.losses : cum.losses;
+
   // Brief flash when cumulative bankroll updates
   useEffect(() => {
     if (prevCumRef.current === null) {
-      prevCumRef.current = cum.bal;
+      prevCumRef.current = displayCumBal;
       return;
     }
-    if (prevCumRef.current !== cum.bal) {
-      prevCumRef.current = cum.bal;
+    if (prevCumRef.current !== displayCumBal) {
+      prevCumRef.current = displayCumBal;
       setCumFlash(true);
       const t = window.setTimeout(() => setCumFlash(false), 560);
       return () => window.clearTimeout(t);
     }
-  }, [cum.bal]);
+  }, [displayCumBal]);
 
   useEffect(() => {
     return () => {
@@ -655,6 +844,10 @@ export function BankrollStrip({
   }, []);
 
   const handleCumDoubleClick = () => {
+    if (isFilteredMode) {
+      setFilterOpen((o) => !o);
+      return;
+    }
     if (hintTimerRef.current != null) {
       window.clearTimeout(hintTimerRef.current);
       hintTimerRef.current = null;
@@ -667,10 +860,25 @@ export function BankrollStrip({
   };
 
   const handleCumSingleClick = () => {
+    if (isFilteredMode) {
+      setFilterOpen((o) => !o);
+      return;
+    }
     if (resetNotice) return;
     setHintNotice(true);
     if (hintTimerRef.current != null) window.clearTimeout(hintTimerRef.current);
     hintTimerRef.current = window.setTimeout(() => setHintNotice(false), 1400);
+  };
+
+  const applyCustomCount = () => {
+    const parsed = Math.floor(Number(customCountInput));
+    if (Number.isFinite(parsed) && parsed >= 1) {
+      const clamped = Math.min(10000, parsed);
+      setCustomCountInput(String(clamped));
+      setCumFilter({mode: 'recent', recentCount: clamped});
+    } else {
+      setCustomCountInput(String(cumFilter.recentCount || 100));
+    }
   };
 
   const setColor =
@@ -682,16 +890,21 @@ export function BankrollStrip({
           ? 'text-[#ff7589]'
           : 'text-[#eef2f7]';
 
-  const cumDeltaWon = cum.bal - INITIAL_BANKROLL;
-  const cumDeltaPct = (cum.bal / INITIAL_BANKROLL - 1) * 100;
+  const cumDeltaWon = displayCumBal - INITIAL_BANKROLL;
+  const cumDeltaPct = (displayCumBal / INITIAL_BANKROLL - 1) * 100;
   const cumColor =
-    cum.bal === 0
+    displayCumBal === 0
       ? 'text-[#ff2442]'
       : cumDeltaWon > 0
         ? 'text-[#4fffb0]'
         : cumDeltaWon < 0
           ? 'text-[#ff7589]'
           : 'text-[#f8fafc]';
+
+  const comp = filteredCum.comparison;
+  const earliestDateStr = filteredCum.earliestTs
+    ? toLocalDateKey(filteredCum.earliestTs)
+    : null;
 
   const hoveredStep =
     hoverIdx != null ? curve.steps.find((s) => s.idx === hoverIdx) ?? null : null;
@@ -832,68 +1045,483 @@ export function BankrollStrip({
         )}
       </div>
 
-      {/* Right: Persistent Cumulative Bankroll (Double-click ONLY reset) */}
-      <button
-        type="button"
-        onClick={handleCumSingleClick}
-        onDoubleClick={handleCumDoubleClick}
-        title="누적 판돈: 게임을 새로 시작하거나 청산·초기화해도 유지됩니다. 오직 더블클릭할 때만 100만원으로 초기화됩니다."
-        aria-label={`누적 판돈 ${fmtWon(cum.bal)}. 더블클릭하여 100만원으로 초기화`}
-        className={`group flex shrink-0 select-none items-center justify-between gap-2 rounded-md border border-transparent px-2 py-1 text-left transition-colors lg:w-[214px] lg:flex-col lg:items-end lg:justify-center lg:gap-1 lg:rounded-l-none lg:border-l lg:pl-3.5 lg:pr-1 ${dividerBorder} hover:border-yellow-400/35 hover:bg-yellow-500/[0.06] cursor-pointer ${
-          cumFlash || resetNotice ? 'banner-flash' : ''
-        }`}
+      {/* Right: Persistent / Period-Filtered Cumulative Bankroll */}
+      <div
+        ref={cumBoxRef}
+        className={`relative shrink-0 lg:w-[228px] lg:border-l lg:pl-3.5 ${dividerBorder}`}
       >
-        <div className="flex items-center gap-1.5 text-[10.5px] leading-none lg:w-full lg:justify-between">
-          <span className="font-bold text-[#facc15]">누적 판돈</span>
-          <span
-            className={`text-[10px] transition-colors ${
-              resetNotice
-                ? 'font-bold text-[#4fffb0]'
-                : hintNotice
-                  ? 'font-bold text-[#fef08a]'
-                  : 'text-slate-400 group-hover:text-yellow-200/90'
-            }`}
+        <div
+          className={`group flex flex-col justify-center gap-1 rounded-md border px-2 py-1 transition-colors ${
+            filterOpen
+              ? 'border-yellow-400/50 bg-yellow-500/[0.08]'
+              : 'border-transparent hover:border-yellow-400/30 hover:bg-yellow-500/[0.05]'
+          } ${cumFlash || resetNotice ? 'banner-flash' : ''}`}
+        >
+          {/* Header row: title + clickable filter button */}
+          <div className="flex w-full items-center justify-between gap-1.5 text-[10.5px] leading-none">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className="font-bold text-[#facc15] whitespace-nowrap">누적 판돈</span>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setFilterOpen((o) => !o);
+                }}
+                aria-expanded={filterOpen}
+                aria-label="누적 판돈 기간 및 개수 설정"
+                title="시작 날짜 지정 · 최근 50/100/200/300/500매매 필터 · 전반 vs 후반 성장 비교"
+                className={`inline-flex items-center gap-1 rounded border px-1.5 py-[2px] text-[9.5px] font-bold whitespace-nowrap cursor-pointer transition-colors ${
+                  isFilteredMode || filterOpen
+                    ? 'border-[#facc15]/55 bg-[#facc15]/15 text-[#fde047]'
+                    : 'border-white/15 bg-white/[0.05] text-slate-300 hover:border-[#facc15]/45 hover:text-[#fde047]'
+                }`}
+              >
+                {cumFilter.mode === 'date' ? (
+                  <Calendar className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                ) : (
+                  <SlidersHorizontal className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                )}
+                <span>
+                  {isFilteredMode ? filteredCum.shortLabel : '기간·옵션'}
+                </span>
+              </button>
+            </div>
+
+            <span
+              className={`text-[9.5px] whitespace-nowrap transition-colors ${
+                isFilteredMode
+                  ? 'font-semibold text-slate-300'
+                  : resetNotice
+                    ? 'font-bold text-[#4fffb0]'
+                    : hintNotice
+                      ? 'font-bold text-[#fef08a]'
+                      : 'text-slate-500 group-hover:text-yellow-200/80'
+              }`}
+            >
+              {isFilteredMode
+                ? SCOPE_SHORT[cumFilter.scope]
+                : resetNotice
+                  ? '초기화 완료'
+                  : hintNotice
+                    ? '더블클릭!'
+                    : '수동'}
+            </span>
+          </div>
+
+          {/* Clickable balance area (double-click resets ONLY in manual mode) */}
+          <button
+            type="button"
+            onClick={handleCumSingleClick}
+            onDoubleClick={handleCumDoubleClick}
+            title={
+              isFilteredMode
+                ? '클릭하여 기간/개수 필터 설정 열기 (선택된 기록 기준 100만원 출발 복리 계산)'
+                : '누적 판돈: 게임을 새로 시작하거나 청산·초기화해도 유지됩니다. 오직 더블클릭할 때만 100만원으로 초기화됩니다.'
+            }
+            aria-label={
+              isFilteredMode
+                ? `필터 누적 판돈 ${fmtWon(displayCumBal)}. 클릭하여 기간 설정`
+                : `누적 판돈 ${fmtWon(displayCumBal)}. 더블클릭하여 100만원으로 초기화`
+            }
+            className="flex w-full cursor-pointer select-none flex-col items-stretch gap-1 text-left focus:outline-none"
           >
-            {resetNotice
-              ? '초기화 완료'
-              : hintNotice
-                ? '한 번 더 빠르게!'
-                : '더블클릭 초기화'}
-          </span>
+            <div className="flex w-full items-baseline justify-between gap-2">
+              <span
+                className={`font-mono-num text-[16.5px] font-extrabold leading-tight tracking-[-0.03em] ${cumColor}`}
+              >
+                {fmtWon(displayCumBal)}
+              </span>
+              <span
+                className={`font-mono-num text-[10.5px] font-bold whitespace-nowrap ${
+                  displayCumTrades === 0
+                    ? 'text-slate-500'
+                    : cumDeltaWon >= 0
+                      ? 'text-[#4fffb0]'
+                      : 'text-[#ff7589]'
+                }`}
+              >
+                {displayCumTrades === 0
+                  ? isFilteredMode
+                    ? '0판'
+                    : '유지중'
+                  : fmtPctSigned(cumDeltaPct, 1)}
+              </span>
+            </div>
+
+            <div className="hidden w-full items-center justify-between gap-1 font-mono-num text-[10px] text-slate-400 lg:flex">
+              <span className="truncate">
+                {displayCumTrades === 0
+                  ? isFilteredMode
+                    ? '해당 기록 없음'
+                    : '자동 초기화 안 됨'
+                  : `${displayCumWins}승 ${displayCumLosses}패 (${displayCumTrades}판)`}
+              </span>
+              {isFilteredMode && comp ? (
+                <span
+                  className={`inline-flex items-center gap-0.5 whitespace-nowrap font-bold ${
+                    comp.winRateDiff > 0.05
+                      ? 'text-[#4fffb0]'
+                      : comp.winRateDiff < -0.05
+                        ? 'text-[#ff7589]'
+                        : 'text-slate-400'
+                  }`}
+                  title={`${comp.label}: 승률 ${comp.prevWinRate.toFixed(1)}% → ${comp.curWinRate.toFixed(1)}%`}
+                >
+                  {comp.winRateDiff > 0.05 ? (
+                    <TrendingUp className="h-2.5 w-2.5" aria-hidden="true" />
+                  ) : comp.winRateDiff < -0.05 ? (
+                    <TrendingDown className="h-2.5 w-2.5" aria-hidden="true" />
+                  ) : null}
+                  {comp.winRateDiff > 0 ? '+' : ''}
+                  {comp.winRateDiff.toFixed(1)}%p
+                </span>
+              ) : displayCumPeak > INITIAL_BANKROLL ? (
+                <span className="text-yellow-300/90 whitespace-nowrap">
+                  최고 {fmtWonCompact(displayCumPeak)}
+                </span>
+              ) : null}
+            </div>
+          </button>
         </div>
 
-        <div className="flex items-baseline gap-2 lg:w-full lg:justify-between">
-          <span
-            className={`font-mono-num text-[16.5px] font-extrabold leading-tight tracking-[-0.03em] ${cumColor}`}
+        {/* Period / Recent-N Filter Popover */}
+        {filterOpen && (
+          <div
+            role="dialog"
+            aria-label="누적 판돈 기간 및 개수 설정"
+            className="absolute right-0 top-[calc(100%+8px)] z-[120] w-[308px] sm:w-[332px] rounded-xl border border-white/15 bg-[#0b1019]/98 p-3.5 text-slate-100 shadow-[0_18px_50px_rgba(0,0,0,0.68)] backdrop-blur-md"
           >
-            {fmtWon(cum.bal)}
-          </span>
-          <span
-            className={`font-mono-num text-[10.5px] font-bold whitespace-nowrap ${
-              cum.trades === 0
-                ? 'text-slate-500'
-                : cumDeltaWon >= 0
-                  ? 'text-[#4fffb0]'
-                  : 'text-[#ff7589]'
-            }`}
-          >
-            {cum.trades === 0 ? '유지중' : fmtPctSigned(cumDeltaPct, 1)}
-          </span>
-        </div>
+            <div className="mb-2.5 flex items-center justify-between gap-2">
+              <div className="text-[12px] font-extrabold tracking-tight text-[#facc15]">
+                누적 판돈 기준 설정
+              </div>
+              <button
+                type="button"
+                onClick={() => setFilterOpen(false)}
+                aria-label="닫기"
+                className="rounded-md p-1 text-slate-400 hover:bg-white/10 hover:text-white cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
 
-        <div className="hidden w-full items-center justify-between font-mono-num text-[10px] text-slate-400 lg:flex">
-          <span>
-            {cum.bal === 0
-              ? '더블클릭으로 복구'
-              : cum.trades === 0
-                ? '자동 초기화 안 됨'
-                : `${cum.wins}승 ${cum.losses}패 (${cum.trades}판)`}
-          </span>
-          {cum.peak > INITIAL_BANKROLL && (
-            <span className="text-yellow-300/90">최고 {fmtWonCompact(cum.peak)}</span>
-          )}
-        </div>
-      </button>
+            {/* Mode tabs */}
+            <div className="mb-2.5 grid grid-cols-3 gap-1 rounded-lg border border-white/[0.08] bg-[#06090f] p-1">
+              {(
+                [
+                  ['manual', '전체(수동)'],
+                  ['date', '날짜 지정'],
+                  ['recent', '최근 N판'],
+                ] as Array<[CumBankrollFilterMode, string]>
+              ).map(([m, label]) => (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => setCumFilter({mode: m})}
+                  className={`rounded-md py-1.5 text-[11px] font-bold transition-colors cursor-pointer ${
+                    cumFilter.mode === m
+                      ? 'bg-[#facc15]/20 text-[#fde047] border border-[#facc15]/45'
+                      : 'border border-transparent text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            {/* Scope selector (visible in date & recent modes) */}
+            {cumFilter.mode !== 'manual' && (
+              <div className="mb-3">
+                <div className="mb-1 flex items-center justify-between text-[10px] font-semibold text-slate-400">
+                  <span>포함할 매매 종류</span>
+                  <span className="font-mono-num text-slate-300">
+                    {SCOPE_LABELS[cumFilter.scope]} {scopeCounts[cumFilter.scope]}판
+                  </span>
+                </div>
+                <div className="grid grid-cols-4 gap-1">
+                  {(['all', 'game', 'candle', 'review'] as CumBankrollScope[]).map((sc) => (
+                    <button
+                      key={sc}
+                      type="button"
+                      onClick={() => setCumFilter({scope: sc})}
+                      className={`rounded-md border py-1 text-[10.5px] font-bold transition-colors cursor-pointer ${
+                        cumFilter.scope === sc
+                          ? 'border-[#00e68a]/65 bg-[#00e68a]/15 text-[#4fffb0]'
+                          : 'border-white/10 bg-[#070b12] text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      {SCOPE_SHORT[sc]}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Mode-specific controls */}
+            {cumFilter.mode === 'manual' && (
+              <div className="rounded-lg border border-white/[0.08] bg-[#070b12] p-2.5 text-[11px] leading-relaxed text-slate-300">
+                <div className="mb-1 flex items-center justify-between font-bold text-slate-100">
+                  <span>수동 누적 잔액</span>
+                  <span className={`font-mono-num ${cumColor}`}>{fmtWon(cum.bal)}</span>
+                </div>
+                <div className="text-[10.5px] text-slate-400">
+                  청산이나 새 세트를 시작해도 초기화되지 않습니다. 전광판의 누적 판돈을{' '}
+                  <span className="font-semibold text-[#fde047]">더블클릭</span>할 때만 100만원으로
+                  초기화됩니다.
+                </div>
+                <div className="mt-2 flex items-center justify-between border-t border-white/[0.07] pt-2 text-[10px] text-slate-400">
+                  <span>
+                    기록 {cum.wins}승 {cum.losses}패 ({cum.trades}판)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setCumFilter({mode: 'recent', recentCount: 100})}
+                    className="font-bold text-[#4fffb0] hover:underline cursor-pointer"
+                  >
+                    최근 100판 비교하기 →
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {cumFilter.mode === 'date' && (
+              <div className="mb-3 space-y-2">
+                <div>
+                  <label className="mb-1 flex items-center justify-between text-[10px] font-semibold text-slate-400">
+                    <span>시작 날짜 (이날 0시부터 누적)</span>
+                    {earliestDateStr && (
+                      <span className="font-mono-num text-slate-500">
+                        최초 {earliestDateStr}
+                      </span>
+                    )}
+                  </label>
+                  <input
+                    type="date"
+                    value={cumFilter.startDate}
+                    style={{colorScheme: 'dark'}}
+                    onChange={(e) => {
+                      if (e.target.value) {
+                        setCumFilter({mode: 'date', startDate: e.target.value});
+                      }
+                    }}
+                    className="w-full rounded-md border border-white/15 bg-[#06090f] px-2.5 py-1.5 font-mono-num text-[12px] font-semibold text-slate-100 focus:border-[#facc15]/60 focus:outline-none"
+                  />
+                </div>
+                <div className="grid grid-cols-4 gap-1">
+                  {[
+                    ['오늘', shiftLocalDateKey(0)],
+                    ['7일 전', shiftLocalDateKey(-6)],
+                    ['30일 전', shiftLocalDateKey(-29)],
+                    ['최초', earliestDateStr || shiftLocalDateKey(0)],
+                  ].map(([lbl, dKey]) => {
+                    const active = cumFilter.startDate === dKey;
+                    return (
+                      <button
+                        key={lbl}
+                        type="button"
+                        onClick={() => setCumFilter({mode: 'date', startDate: dKey})}
+                        className={`rounded-md border py-1 text-[10px] font-bold transition-colors cursor-pointer ${
+                          active
+                            ? 'border-[#facc15]/60 bg-[#facc15]/15 text-[#fde047]'
+                            : 'border-white/10 bg-[#070b12] text-slate-300 hover:border-white/25'
+                        }`}
+                      >
+                        {lbl}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {cumFilter.mode === 'recent' && (
+              <div className="mb-3 space-y-2">
+                <div className="grid grid-cols-5 gap-1">
+                  {RECENT_PRESETS.map((n) => {
+                    const active = cumFilter.recentCount === n;
+                    return (
+                      <button
+                        key={n}
+                        type="button"
+                        onClick={() => setCumFilter({mode: 'recent', recentCount: n})}
+                        className={`rounded-md border py-1.5 font-mono-num text-[10.5px] font-bold transition-colors cursor-pointer ${
+                          active
+                            ? 'border-[#facc15]/65 bg-[#facc15]/18 text-[#fde047]'
+                            : 'border-white/10 bg-[#070b12] text-slate-300 hover:border-white/25'
+                        }`}
+                      >
+                        {n}판
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="shrink-0 text-[10.5px] font-semibold text-slate-400">
+                    직접 입력
+                  </span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={10000}
+                    step={10}
+                    value={customCountInput}
+                    onChange={(e) => setCustomCountInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') applyCustomCount();
+                    }}
+                    className="min-w-0 flex-1 rounded-md border border-white/15 bg-[#06090f] px-2 py-1 font-mono-num text-[12px] font-bold text-slate-100 focus:border-[#facc15]/60 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={applyCustomCount}
+                    className="shrink-0 rounded-md border border-[#facc15]/50 bg-[#facc15]/15 px-2.5 py-1 text-[10.5px] font-bold text-[#fde047] hover:bg-[#facc15]/25 cursor-pointer"
+                  >
+                    적용
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Live summary, sparkline & improvement comparison */}
+            {cumFilter.mode !== 'manual' && (
+              <div className="space-y-2 border-t border-white/[0.08] pt-2.5">
+                <div className="grid grid-cols-3 gap-1.5 font-mono-num text-center">
+                  <div className="rounded-md border border-white/[0.07] bg-[#070b12] px-1.5 py-1.5">
+                    <div className="text-[9.5px] font-sans text-slate-400">수익률</div>
+                    <div
+                      className={`text-[11.5px] font-extrabold ${
+                        filteredCum.trades === 0
+                          ? 'text-slate-500'
+                          : filteredCum.deltaWon >= 0
+                            ? 'text-[#4fffb0]'
+                            : 'text-[#ff7589]'
+                      }`}
+                    >
+                      {filteredCum.trades === 0
+                        ? '-'
+                        : fmtPctSigned(filteredCum.deltaPct, 1)}
+                    </div>
+                  </div>
+                  <div className="rounded-md border border-white/[0.07] bg-[#070b12] px-1.5 py-1.5">
+                    <div className="text-[9.5px] font-sans text-slate-400">승률</div>
+                    <div
+                      className={`text-[11.5px] font-extrabold ${
+                        filteredCum.trades === 0
+                          ? 'text-slate-500'
+                          : filteredCum.winRate >= 50
+                            ? 'text-[#4fffb0]'
+                            : 'text-[#ff7589]'
+                      }`}
+                    >
+                      {filteredCum.trades === 0
+                        ? '-'
+                        : `${filteredCum.winRate.toFixed(1)}%`}
+                    </div>
+                  </div>
+                  <div className="rounded-md border border-white/[0.07] bg-[#070b12] px-1.5 py-1.5">
+                    <div className="text-[9.5px] font-sans text-slate-400">판당 평균</div>
+                    <div
+                      className={`text-[11.5px] font-extrabold ${
+                        filteredCum.trades === 0
+                          ? 'text-slate-500'
+                          : filteredCum.avgPct >= 0
+                            ? 'text-[#4fffb0]'
+                            : 'text-[#ff7589]'
+                      }`}
+                    >
+                      {filteredCum.trades === 0
+                        ? '-'
+                        : fmtPctSigned(filteredCum.avgPct, 2)}
+                    </div>
+                  </div>
+                </div>
+
+                <CumSparkline
+                  points={filteredCum.points}
+                  isPositive={filteredCum.deltaWon >= 0}
+                />
+
+                {comp ? (
+                  <div className="rounded-lg border border-white/[0.08] bg-[#070b12] px-2.5 py-2">
+                    <div className="mb-1 flex items-center justify-between text-[10px]">
+                      <span className="font-bold text-slate-200">{comp.label}</span>
+                      <span
+                        className={`font-bold ${
+                          comp.winRateDiff > 0.05 || comp.avgPctDiff > 0.05
+                            ? 'text-[#4fffb0]'
+                            : comp.winRateDiff < -0.05 && comp.avgPctDiff < -0.05
+                              ? 'text-[#ff7589]'
+                              : 'text-slate-400'
+                        }`}
+                      >
+                        {comp.winRateDiff > 0.05 && comp.avgPctDiff >= 0
+                          ? '개선 중'
+                          : comp.winRateDiff < -0.05 && comp.avgPctDiff <= 0
+                            ? '하락 주의'
+                            : '혼조'}
+                      </span>
+                    </div>
+                    <div className="space-y-1 font-mono-num text-[10.5px]">
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-400 font-sans">승률</span>
+                        <span className="text-slate-200">
+                          {comp.prevWinRate.toFixed(1)}% → {comp.curWinRate.toFixed(1)}%{' '}
+                          <span
+                            className={`font-bold ${
+                              comp.winRateDiff > 0
+                                ? 'text-[#4fffb0]'
+                                : comp.winRateDiff < 0
+                                  ? 'text-[#ff7589]'
+                                  : 'text-slate-400'
+                            }`}
+                          >
+                            ({comp.winRateDiff > 0 ? '+' : ''}
+                            {comp.winRateDiff.toFixed(1)}%p)
+                          </span>
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-400 font-sans">판당 평균</span>
+                        <span className="text-slate-200">
+                          {fmtPctSigned(comp.prevAvgPct, 2)} →{' '}
+                          {fmtPctSigned(comp.curAvgPct, 2)}{' '}
+                          <span
+                            className={`font-bold ${
+                              comp.avgPctDiff > 0
+                                ? 'text-[#4fffb0]'
+                                : comp.avgPctDiff < 0
+                                  ? 'text-[#ff7589]'
+                                  : 'text-slate-400'
+                            }`}
+                          >
+                            ({fmtPctSigned(comp.avgPctDiff, 2)})
+                          </span>
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="rounded-lg border border-white/[0.06] bg-[#070b12] px-2.5 py-1.5 text-center text-[10px] text-slate-500">
+                    매매가 6판 이상 쌓이면 전반 vs 후반 개선 추이가 표시됩니다.
+                  </div>
+                )}
+
+                <div className="flex items-center justify-between pt-0.5 text-[10px] text-slate-400">
+                  <span>
+                    100만 출발 · {filteredCum.wins}승 {filteredCum.losses}패 (
+                    {filteredCum.trades}판)
+                  </span>
+                  {filteredCum.peak > INITIAL_BANKROLL && (
+                    <span className="font-mono-num text-yellow-300/90">
+                      최고 {fmtWonCompact(filteredCum.peak)}
+                    </span>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

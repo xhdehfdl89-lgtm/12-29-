@@ -168,7 +168,7 @@ export function RpsMatchWatcherModal({
   nextGameRef.current = onStartNextGame;
   nextCandleRef.current = onStartNextCandle;
 
-  // Detect NEW completion of a 10-round set (never fires on initial mount or delete)
+  // Detect NEW completion of a 10-round set (never fires on initial mount, delete, or bulk import)
   useEffect(() => {
     const curLen = gameTrades.length;
     if (prevGameLenRef.current === null) {
@@ -177,7 +177,7 @@ export function RpsMatchWatcherModal({
     }
     const prevLen = prevGameLenRef.current;
     prevGameLenRef.current = curLen;
-    if (curLen > prevLen && curLen >= RPS_SET_SIZE && curLen % RPS_SET_SIZE === 0) {
+    if (curLen - prevLen === 1 && curLen >= RPS_SET_SIZE && curLen % RPS_SET_SIZE === 0) {
       const s = computeRpsMatch(gameTrades, 'game');
       if (s) {
         setCopied(false);
@@ -194,7 +194,7 @@ export function RpsMatchWatcherModal({
     }
     const prevLen = prevCandleLenRef.current;
     prevCandleLenRef.current = curLen;
-    if (curLen > prevLen && curLen >= RPS_SET_SIZE && curLen % RPS_SET_SIZE === 0) {
+    if (curLen - prevLen === 1 && curLen >= RPS_SET_SIZE && curLen % RPS_SET_SIZE === 0) {
       const s = computeRpsMatch(candleTrades, 'candle');
       if (s) {
         setCopied(false);
