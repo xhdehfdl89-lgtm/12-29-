@@ -910,13 +910,13 @@ export function SkillInsightsPanel({
                 </div>
                 <div className="h-2 rounded-full bg-slate-900 overflow-hidden flex gap-0.5">
                   <div
-                    className="h-full bg-gradient-to-r from-[#0284c7] to-[#38bdf8] transition-all"
+                    className="h-full bg-gradient-to-r from-[#0284c7] to-[#38bdf8]"
                     style={{
                       width: `${(tf.h1.count / Math.max(1, tf.h1.count + tf.h4.count)) * 100}%`,
                     }}
                   />
                   <div
-                    className="h-full bg-gradient-to-r from-[#a78bfa] to-[#7c3aed] transition-all"
+                    className="h-full bg-gradient-to-r from-[#a78bfa] to-[#7c3aed]"
                     style={{
                       width: `${(tf.h4.count / Math.max(1, tf.h1.count + tf.h4.count)) * 100}%`,
                     }}
@@ -1009,7 +1009,7 @@ export function SkillInsightsPanel({
                         style={{bottom: `${zeroPctPos}%`}}
                       />
                       <div
-                        className={`w-full rounded-[2px] transition-all ${
+                        className={`w-full rounded-[2px] ${
                           isBest
                             ? 'bg-gradient-to-t from-[#0284c7] to-[#38bdf8]'
                             : c.cumPct >= 0
@@ -1211,7 +1211,7 @@ export function SkillInsightsPanel({
                             style={{bottom: `${tpZeroPctPos}%`}}
                           />
                           <div
-                            className={`w-full rounded-[2px] transition-all ${
+                            className={`w-full rounded-[2px] ${
                               isBest
                                 ? 'bg-gradient-to-t from-[#00b86b] to-[#38bdf8]'
                                 : c.cumPct >= 0

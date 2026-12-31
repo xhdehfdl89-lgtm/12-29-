@@ -348,9 +348,9 @@ export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
                             );
                           }}
                           title="클릭 후 원하는 키를 눌러 변경 (Esc 취소)"
-                          className={`min-w-[82px] h-7 px-2.5 rounded-md border font-mono text-[11px] font-semibold transition-all cursor-pointer ${
+                          className={`min-w-[82px] h-7 px-2.5 rounded-md border font-mono text-[11px] font-semibold cursor-pointer ${
                             isRec
-                              ? "border-sky-400 bg-sky-500/20 text-sky-200 animate-pulse"
+                              ? "border-sky-400 bg-sky-500/20 text-sky-200"
                               : eff === null
                                 ? "border-slate-800 bg-slate-900/70 text-slate-500 hover:border-slate-700 hover:text-slate-300"
                                 : custom

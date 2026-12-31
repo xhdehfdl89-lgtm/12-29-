@@ -502,7 +502,7 @@ export function RpsMatchWatcherModal({
             </div>
             <div className="h-1.5 w-full rounded-full bg-white/[0.07] overflow-hidden">
               <div
-                className={`h-full rounded-full transition-all ${
+                className={`h-full rounded-full ${
                   aiReady ? 'bg-[#00e68a]' : 'bg-[#38bdf8]'
                 }`}
                 style={{width: `${aiProgressPct}%`}}

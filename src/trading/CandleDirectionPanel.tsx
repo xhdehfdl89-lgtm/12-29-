@@ -154,7 +154,7 @@ export function CandleDirectionPanel({
 
         <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800">
           <div
-            className={`h-full rounded-full transition-all ${
+            className={`h-full rounded-full ${
               curSet?.isComplete ? 'bg-emerald-400' : 'bg-sky-400'
             }`}
             style={{width: `${pctBar}%`}}

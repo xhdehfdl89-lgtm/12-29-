@@ -925,9 +925,7 @@ export function BankrollStrip({
     >
       {/* Left: Current 10-Trade Set Stake */}
       <div
-        className={`flex shrink-0 items-center justify-between gap-2 lg:w-[196px] lg:flex-col lg:items-start lg:justify-center lg:gap-1 lg:border-r lg:pr-3.5 ${dividerBorder} ${
-          setFlash ? 'banner-flash' : ''
-        }`}
+        className={`flex shrink-0 items-center justify-between gap-2 lg:w-[196px] lg:flex-col lg:items-start lg:justify-center lg:gap-1 lg:border-r lg:pr-3.5 ${dividerBorder}`}
         title="매 10판 세트(또는 청산 시) 100만원으로 초기화됩니다."
       >
         <div className="flex items-center gap-1.5 text-[10.5px] leading-none">
@@ -1051,11 +1049,11 @@ export function BankrollStrip({
         className={`relative shrink-0 lg:w-[228px] lg:border-l lg:pl-3.5 ${dividerBorder}`}
       >
         <div
-          className={`group flex flex-col justify-center gap-1 rounded-md border px-2 py-1 transition-colors ${
+          className={`group flex flex-col justify-center gap-1 rounded-md border px-2 py-1 ${
             filterOpen
               ? 'border-yellow-400/50 bg-yellow-500/[0.08]'
               : 'border-transparent hover:border-yellow-400/30 hover:bg-yellow-500/[0.05]'
-          } ${cumFlash || resetNotice ? 'banner-flash' : ''}`}
+          }`}
         >
           {/* Header row: title + clickable filter button */}
           <div className="flex w-full items-center justify-between gap-1.5 text-[10.5px] leading-none">

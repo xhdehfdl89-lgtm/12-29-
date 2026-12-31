@@ -20,6 +20,7 @@ export interface TrailCfg {
   trailGapPct: number;
   trailMode: "gap" | "step" | "lock";
   timeHalfBars: number;
+  earlyLockDelayBars?: number;
 }
 
 export interface TrailPreset {
@@ -69,6 +70,7 @@ interface DraftValues {
   lockPct: string;
   gapPct: string;
   timeHalf: string;
+  earlyLockDelay: string;
 }
 
 function clampRound(val: number, min: number, max: number, digits = 1): number {
@@ -95,6 +97,7 @@ function makeDraft(cfg: TrailCfg): DraftValues {
     cfg.trailUnit === "rr"
       ? clampRound(slRoe * (Number(cfg.trailGapRr) || 1.5), 1, 100, 1)
       : clampRound(Number(cfg.trailGapPct ?? 10), 1, 100, 1);
+  const delayBars = Math.max(1, Math.min(50, Math.round(Number(cfg.earlyLockDelayBars ?? 3) || 3)));
   return {
     sl: String(slRoe),
     half: String(hr),
@@ -102,6 +105,7 @@ function makeDraft(cfg: TrailCfg): DraftValues {
     lockPct: String(lockPctVal),
     gapPct: String(gapPctVal),
     timeHalf: String(Math.round(Number(cfg.timeHalfBars) || 0)),
+    earlyLockDelay: String(delayBars),
   };
 }
 
@@ -206,6 +210,7 @@ export const TrailStrategyModal: React.FC<TrailStrategyModalProps> = ({
     cfg.trailGapPct,
     cfg.trailMode,
     cfg.timeHalfBars,
+    cfg.earlyLockDelayBars,
   ]);
 
   useEffect(() => {
@@ -237,6 +242,7 @@ export const TrailStrategyModal: React.FC<TrailStrategyModalProps> = ({
       : "partial";
 
   const earlyLockOn = isLockOnly ? true : cfg.earlyLock !== false;
+  const delayBars = Math.max(1, Math.min(50, Math.round(Number(cfg.earlyLockDelayBars ?? 3) || 3)));
   const tpRoe =
     cfg.tpMode === "rr"
       ? slRoe * (Number(cfg.tpRrMult) || 2)
@@ -582,7 +588,7 @@ export const TrailStrategyModal: React.FC<TrailStrategyModalProps> = ({
                     {
                       id: "partial" as const,
                       title: "SL상향 → 반익 → 추세",
-                      sub: "다음봉 SL↑ 후 반익절+다바스",
+                      sub: `${delayBars}봉후 SL↑ 후 반익절+다바스`,
                     },
                     {
                       id: "trail" as const,
@@ -591,7 +597,7 @@ export const TrailStrategyModal: React.FC<TrailStrategyModalProps> = ({
                     },
                     {
                       id: "lock" as const,
-                      title: "다음 봉 SL만 올림",
+                      title: `${delayBars}봉 후 SL만 올림`,
                       sub: "반익절·추적 없이 SL만 상향",
                     },
                   ].map((m) => (
@@ -634,13 +640,13 @@ export const TrailStrategyModal: React.FC<TrailStrategyModalProps> = ({
                   }
                 />
 
-                {/* Stage 1: Next-bar immediate SL raise */}
+                {/* Stage 1: Delayed SL raise (default 3 bars after entry) */}
                 <SimpleNumberRow
-                  badge="1단계 · 다음 봉"
-                  label="방향 맞으면 즉시 올릴 SL 지점"
+                  badge={earlyLockOn ? `1단계 · ${delayBars}봉 이후` : "1단계 · 꺼짐"}
+                  label="방향 맞으면 올릴 SL 지점"
                   hint={
                     earlyLockOn
-                      ? `목표 수익률을 기다리지 않고, 체결 다음 봉부터 수익 +${earlyTrigRoe.toFixed(1)}% 이상 나면 즉시 스탑로스를 ${lockText}으로 올립니다.`
+                      ? `목표 수익률을 기다리지 않고, 진입봉 이후 ${delayBars}봉부터 수익 +${earlyTrigRoe.toFixed(1)}% 이상 나면 스탑로스를 ${lockText}으로 올립니다.`
                       : "조기 SL 상향이 꺼져 있습니다. 목표 수익률에 도달한 뒤에야 SL이 올라갑니다."
                   }
                   controls={
@@ -654,7 +660,7 @@ export const TrailStrategyModal: React.FC<TrailStrategyModalProps> = ({
                             : "border-slate-700 bg-slate-800 text-slate-400"
                         }`}
                       >
-                        {earlyLockOn ? "다음 봉 자동 켜짐" : "꺼짐"}
+                        {earlyLockOn ? `${delayBars}봉 이후 자동 켜짐` : "꺼짐"}
                       </button>
                     ) : undefined
                   }
@@ -678,6 +684,28 @@ export const TrailStrategyModal: React.FC<TrailStrategyModalProps> = ({
                     }))
                   }
                 />
+
+                {earlyLockOn && (
+                  <SimpleNumberRow
+                    label="SL 상향 시작 봉"
+                    hint={`진입봉 이후 ${delayBars}봉째부터 수익 +${earlyTrigRoe.toFixed(1)}% 도달 시 SL을 ${lockText}으로 올립니다. (기본 3봉, 1 = 바로 다음 봉)`}
+                    value={draft.earlyLockDelay}
+                    unit="봉"
+                    min={1}
+                    max={50}
+                    step={1}
+                    onChange={(raw) =>
+                      setField("earlyLockDelay", raw, 1, 50, 0, (n) => ({
+                        earlyLockDelayBars: Math.round(n),
+                      }))
+                    }
+                    onBlur={() =>
+                      blurField("earlyLockDelay", 3, 1, 50, 0, (n) => ({
+                        earlyLockDelayBars: Math.round(n),
+                      }))
+                    }
+                  />
+                )}
 
                 {/* Stage 2: Partial TP / Trend start target */}
                 {styleKey !== "lock" &&
@@ -896,14 +924,14 @@ export const TrailStrategyModal: React.FC<TrailStrategyModalProps> = ({
               {" → "}
               {isLockOnly ? (
                 <>
-                  다음 봉부터 수익 <span className="font-mono-num text-emerald-300">+{earlyTrigRoe.toFixed(1)}%</span> 이상이면 SL을{" "}
+                  진입 {delayBars}봉 이후 수익 <span className="font-mono-num text-emerald-300">+{earlyTrigRoe.toFixed(1)}%</span> 이상이면 SL을{" "}
                   <strong className="text-sky-300">{lockText}</strong>으로 올리고 끝까지 봅니다.
                 </>
               ) : (
                 <>
                   {earlyLockOn ? (
                     <>
-                      다음 봉 <span className="font-mono-num text-emerald-300">+{earlyTrigRoe.toFixed(1)}%</span> 도달 시 SL{" "}
+                      진입 {delayBars}봉 이후 <span className="font-mono-num text-emerald-300">+{earlyTrigRoe.toFixed(1)}%</span> 도달 시 SL{" "}
                       <strong className="text-sky-300">{lockText}</strong> 상향 →{" "}
                     </>
                   ) : null}
