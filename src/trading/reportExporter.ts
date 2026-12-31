@@ -607,7 +607,7 @@ function buildSetRows(
   const out: SetSummaryRow[] = [];
 
   if (mode === 'candle') {
-    const sz = 3;
+    const sz = 10;
     for (let i = 0; i < rows.length; i += sz) {
       const chunk = rows.slice(i, i + sz);
       const st = computeCoreStats(
@@ -618,9 +618,14 @@ function buildSetRows(
         })),
       );
       const setNum = Math.floor(i / sz) + 1;
-      const verdict = chunk.length === sz ? (st.wins >= 2 ? `승 (${st.wins}:${st.losses})` : `패 (${st.wins}:${st.losses})`) : `진행중 ${chunk.length}/${sz}`;
+      const verdict =
+        chunk.length === sz
+          ? st.wins >= 6 || (st.wins === 5 && st.cumPct >= 0)
+            ? `승 (${st.wins}:${st.losses})`
+            : `패 (${st.wins}:${st.losses})`
+          : `진행중 ${chunk.length}/${sz}`;
       out.push({
-        label: `봉판단 3판 승부 #${setNum}`,
+        label: `봉판단 10판 세트 #${setNum}`,
         count: st.count,
         wins: st.wins,
         losses: st.losses,
@@ -664,7 +669,7 @@ function buildSetRows(
       });
     });
 
-    const sz = Math.max(1, setSize || 3);
+    const sz = Math.max(1, setSize || 10);
     for (let i = 0; i < gameActiveRows.length; i += sz) {
       const chunk = gameActiveRows.slice(i, i + sz);
       const st = computeCoreStats(
@@ -675,11 +680,14 @@ function buildSetRows(
         })),
       );
       const rNum = Math.floor(i / sz) + 1;
-      const verdict = chunk.length === sz && sz === 3
-        ? (st.wins >= 2 ? `승 (${st.wins}:${st.losses})` : `패 (${st.wins}:${st.losses})`)
-        : chunk.length === sz ? '완료' : `진행중 ${chunk.length}/${sz}`;
+      const verdict =
+        chunk.length === sz
+          ? st.wins >= Math.ceil(sz / 2) && (st.wins > sz / 2 || st.cumPct >= 0)
+            ? `승 (${st.wins}:${st.losses})`
+            : `패 (${st.wins}:${st.losses})`
+          : `진행중 ${chunk.length}/${sz}`;
       out.push({
-        label: sz === 3 ? `랜덤 3판 승부 #${rNum}` : `랜덤 세트 #${rNum}`,
+        label: sz === 10 ? `랜덤 10판 세트 #${rNum}` : `랜덤 세트 #${rNum}`,
         count: st.count,
         wins: st.wins,
         losses: st.losses,
@@ -860,7 +868,7 @@ export function buildReportPayload(
   const sets = buildSetRows(
     selectedRows,
     category,
-    ctx.gameSetSize || 20,
+    ctx.gameSetSize || 10,
     ctx.liquidatedSets || [],
     gameActiveNorm,
   );
@@ -1215,9 +1223,9 @@ export function renderHtmlReport(p: ReportPayload): string {
   .grid5 { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
   .kpi { background: #0f172a; border: 1px solid #1e293b; border-radius: 10px; padding: 12px; }
   .kpi.amber { border-color: rgba(245,158,11,0.45); background: rgba(120,53,15,0.16); }
-  .kpi.neg-box { border-color: rgba(244,63,94,0.42); background: rgba(136,19,55,0.15); }
+  .kpi.neg-box { border-color: rgba(255, 56, 85,0.42); background: rgba(140, 16, 36,0.15); }
   .kpi.sky-box { border-color: rgba(56,189,248,0.42); background: rgba(12,74,110,0.18); }
-  .kpi.pos-box { border-color: rgba(16,214,156,0.42); background: rgba(6,78,59,0.18); }
+  .kpi.pos-box { border-color: rgba(0, 230, 138,0.42); background: rgba(5, 46, 30,0.18); }
   .kpi .k { font-size: 11px; color: #94a3b8; font-weight: 600; }
   .kpi .v { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 20px; font-weight: 800; color: #f8fafc; margin-top: 4px; }
   .kpi .sub { font-size: 11px; color: #94a3b8; margin-top: 3px; font-family: 'JetBrains Mono', ui-monospace, monospace; }
@@ -1227,15 +1235,15 @@ export function renderHtmlReport(p: ReportPayload): string {
   .mini-grid b { font-family: 'JetBrains Mono', ui-monospace, monospace; }
   .diag-list { display: grid; gap: 8px; }
   .diag-item { background: #080d16; border: 1px solid #1e293b; border-radius: 8px; padding: 9px 12px; }
-  .diag-k { font-size: 11px; font-weight: 700; color: #7dd3fc; margin-bottom: 2px; }
+  .diag-k { font-size: 11px; font-weight: 700; color: #4fffb0; margin-bottom: 2px; }
   .diag-v { font-size: 12px; color: #e2e8f0; }
   .tbl-wrap { overflow-x: auto; }
   table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
   th { text-align: left; padding: 8px 8px; border-bottom: 1px solid #334155; color: #94a3b8; font-weight: 700; white-space: nowrap; background: #080d16; }
   td { padding: 7px 8px; border-bottom: 1px solid #162033; white-space: nowrap; color: #e2e8f0; }
   td.num, th.num { text-align: right; font-family: 'JetBrains Mono', ui-monospace, monospace; }
-  .pos { color: #34d399; }
-  .neg { color: #fb7185; }
+  .pos { color: #38bdf8; }
+  .neg { color: #ff2442; }
   .neu { color: #cbd5e1; }
   .sky { color: #38bdf8; }
   .amb { color: #fbbf24; }
@@ -1248,7 +1256,7 @@ export function renderHtmlReport(p: ReportPayload): string {
     h1, h2, .kpi .v, .diag-v, td { color: #0f172a !important; }
     th { background: #f1f5f9 !important; color: #334155 !important; }
     .pos { color: #047857 !important; }
-    .neg { color: #be123c !important; }
+    .neg { color: #c41630 !important; }
   }
 </style>
 </head>

@@ -26,6 +26,9 @@ const ALLOWED_INTERVALS = new Set([
   '1M',
 ]);
 
+const ALLOWED_MARKETS = new Set(['auto', 'fapi', 'spot']);
+const MAX_UPSTREAM_BYTES = 5_000_000;
+
 const BINANCE_ENDPOINTS = {
   fapi: 'https://fapi.binance.com/fapi/v1/klines',
   spot: 'https://api.binance.com/api/v3/klines',
@@ -84,7 +87,14 @@ async function fetchBinanceKlines(
     if (!res.ok) {
       return {ok: false, status: res.status};
     }
+    const contentLength = Number(res.headers.get('content-length') || 0);
+    if (contentLength > MAX_UPSTREAM_BYTES) {
+      return {ok: false, status: 502};
+    }
     const text = await res.text();
+    if (text.length > MAX_UPSTREAM_BYTES) {
+      return {ok: false, status: 502};
+    }
     const parsed = JSON.parse(text) as unknown;
     if (!Array.isArray(parsed)) {
       return {ok: false, status: 502};
@@ -101,6 +111,11 @@ async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
   app.disable('x-powered-by');
+  app.use((_req: Request, res: Response, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    next();
+  });
 
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({ok: true});
@@ -139,6 +154,10 @@ async function startServer() {
     }
     if (rawStartTime !== null && (!Number.isFinite(rawStartTime) || rawStartTime < 0)) {
       res.status(400).json({error: '유효하지 않은 startTime 값입니다.'});
+      return;
+    }
+    if (!ALLOWED_MARKETS.has(rawMarket)) {
+      res.status(400).json({error: '지원하지 않는 market 값입니다.'});
       return;
     }
 
@@ -204,6 +223,36 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');
+    app.get('/trading-review-standalone.html', (_req: Request, res: Response) => {
+      const htmlPath = path.resolve(distDir, 'trading-review-standalone.html');
+      if (!htmlPath.startsWith(distDir + path.sep) || !fs.existsSync(htmlPath)) {
+        res.status(404).send('Not Found');
+        return;
+      }
+      const dateTag = new Date().toISOString().slice(0, 10);
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="trading-review-standalone-${dateTag}.html"`,
+      );
+      res.setHeader('Cache-Control', 'no-store');
+      res.sendFile(htmlPath);
+    });
+    app.get('/trading-review-github.zip', (_req: Request, res: Response) => {
+      const zipPath = path.resolve(distDir, 'trading-review-github.zip');
+      if (!zipPath.startsWith(distDir + path.sep) || !fs.existsSync(zipPath)) {
+        res.status(404).send('Not Found');
+        return;
+      }
+      const dateTag = new Date().toISOString().slice(0, 10);
+      res.setHeader('Content-Type', 'application/zip');
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="trading-review-github-${dateTag}.zip"`,
+      );
+      res.setHeader('Cache-Control', 'no-store');
+      res.sendFile(zipPath);
+    });
     app.use(express.static(distDir));
     app.get('*', (_req: Request, res: Response) => {
       const indexHtml = path.join(distDir, 'index.html');

@@ -134,7 +134,7 @@ export default function App() {
           'height:28px;flex-shrink:0;padding:0 10px;display:flex;align-items:center;justify-content:space-between;background:#0a0f1a;border-bottom:1px solid rgba(56,189,248,.35);font-size:11px;color:#e2e8f0;user-select:none;cursor:pointer;font-family:sans-serif;';
         barEl.title = '바 더블클릭: 이 모니터에서 전체화면 토글';
         barEl.innerHTML =
-          '<span><b style="color:#7dd3fc">매매 복기 · PiP 모드</b> <span style="color:#94a3b8;font-size:10px;margin-left:6px">바 더블클릭 = 전체화면</span></span>';
+          '<span><b style="color:#4fffb0">매매 복기 · PiP 모드</b> <span style="color:#94a3b8;font-size:10px;margin-left:6px">바 더블클릭 = 전체화면</span></span>';
         const btns = pw.document.createElement('div');
         btns.style.cssText = 'display:flex;gap:6px;';
         const fsBtn = pw.document.createElement('button');
@@ -156,7 +156,7 @@ export default function App() {
         const xBtn = pw.document.createElement('button');
         xBtn.textContent = '복귀';
         xBtn.style.cssText =
-          'padding:1px 7px;border:1px solid rgba(244,63,94,.4);border-radius:4px;background:rgba(244,63,94,.16);color:#fecdd3;font-size:10px;cursor:pointer;';
+          'padding:1px 7px;border:1px solid rgba(255, 56, 85,.4);border-radius:4px;background:rgba(255, 56, 85,.16);color:#ffadb9;font-size:10px;cursor:pointer;';
         xBtn.onclick = closePip;
         btns.appendChild(fsBtn);
         btns.appendChild(xBtn);

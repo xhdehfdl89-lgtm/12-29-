@@ -78,20 +78,13 @@ export interface FloatingCardLayout {
   scale: number;
 }
 
-const STORAGE_KEY = 'trading_result_card_layout_v1';
-const SYNC_EVENT = 'trading-result-card-layout';
+const DEFAULT_STORAGE_KEY = 'trading_result_card_layout_v1';
+const DEFAULT_SYNC_EVENT = 'trading-result-card-layout';
 
-const DEFAULT_LAYOUT: FloatingCardLayout = {
-  x: null,
-  y: null,
-  width: 276,
-  height: null,
-  scale: 1,
-};
-
-const MIN_W = 228;
-const MAX_W = 640;
-const MIN_H = 220;
+const BASE_DEFAULT_WIDTH = 276;
+const BASE_MIN_W = 228;
+const BASE_MAX_W = 640;
+const BASE_MIN_H = 220;
 const MIN_SCALE = 0.8;
 const MAX_SCALE = 1.45;
 const SCALE_STEP = 0.1;
@@ -100,22 +93,39 @@ function clamp(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, val));
 }
 
-function loadLayout(): FloatingCardLayout {
-  if (typeof window === 'undefined') return DEFAULT_LAYOUT;
+function makeDefaultLayout(defaultWidth: number): FloatingCardLayout {
+  return {
+    x: null,
+    y: null,
+    width: defaultWidth,
+    height: null,
+    scale: 1,
+  };
+}
+
+function loadLayout(
+  storageKey: string,
+  defaultWidth: number,
+  minW: number,
+  maxW: number,
+  minH: number,
+): FloatingCardLayout {
+  const def = makeDefaultLayout(defaultWidth);
+  if (typeof window === 'undefined') return def;
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return DEFAULT_LAYOUT;
+    const raw = localStorage.getItem(storageKey);
+    if (!raw) return def;
     const parsed = JSON.parse(raw) as Partial<FloatingCardLayout>;
     return {
       x: typeof parsed.x === 'number' && Number.isFinite(parsed.x) ? parsed.x : null,
       y: typeof parsed.y === 'number' && Number.isFinite(parsed.y) ? parsed.y : null,
       width:
         typeof parsed.width === 'number' && Number.isFinite(parsed.width)
-          ? clamp(parsed.width, MIN_W, MAX_W)
-          : DEFAULT_LAYOUT.width,
+          ? clamp(parsed.width, minW, maxW)
+          : defaultWidth,
       height:
         typeof parsed.height === 'number' && Number.isFinite(parsed.height)
-          ? Math.max(MIN_H, parsed.height)
+          ? Math.max(minH, parsed.height)
           : null,
       scale:
         typeof parsed.scale === 'number' && Number.isFinite(parsed.scale)
@@ -123,14 +133,14 @@ function loadLayout(): FloatingCardLayout {
           : 1,
     };
   } catch {
-    return DEFAULT_LAYOUT;
+    return def;
   }
 }
 
-function persistLayout(next: FloatingCardLayout) {
+function persistLayout(storageKey: string, syncEvent: string, next: FloatingCardLayout) {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-    window.dispatchEvent(new CustomEvent(SYNC_EVENT, {detail: next}));
+    localStorage.setItem(storageKey, JSON.stringify(next));
+    window.dispatchEvent(new CustomEvent(syncEvent, {detail: next}));
   } catch {
     // ignore storage errors
   }
@@ -145,7 +155,17 @@ interface FloatingResultFrameProps {
   closeTitle?: string;
   closeIcon: ReactNode;
   body: ReactNode;
-  footer: ReactNode;
+  footer?: ReactNode;
+  storageKey?: string;
+  syncEvent?: string;
+  defaultWidth?: number;
+  minWidth?: number;
+  maxWidth?: number;
+  minHeight?: number;
+  defaultPos?: {top: number; right: number};
+  onCardRectChange?: (
+    rect: {left: number; top: number; right: number; bottom: number} | null,
+  ) => void;
 }
 
 export function FloatingResultFrame({
@@ -158,9 +178,19 @@ export function FloatingResultFrame({
   closeIcon,
   body,
   footer,
+  storageKey = DEFAULT_STORAGE_KEY,
+  syncEvent = DEFAULT_SYNC_EVENT,
+  defaultWidth = BASE_DEFAULT_WIDTH,
+  minWidth = BASE_MIN_W,
+  maxWidth = BASE_MAX_W,
+  minHeight = BASE_MIN_H,
+  defaultPos = {top: 44, right: 102},
+  onCardRectChange,
 }: FloatingResultFrameProps) {
   const cardRef = useRef<HTMLDivElement | null>(null);
-  const [layout, setLayout] = useState<FloatingCardLayout>(loadLayout);
+  const [layout, setLayout] = useState<FloatingCardLayout>(() =>
+    loadLayout(storageKey, defaultWidth, minWidth, maxWidth, minHeight),
+  );
   const layoutRef = useRef(layout);
   layoutRef.current = layout;
 
@@ -178,15 +208,53 @@ export function FloatingResultFrame({
     scaleY: number;
   } | null>(null);
 
-  // Sync changes made on the other result card (single vs 3-round)
+  // Sync changes made on the other result card (e.g. shared storageKey)
   useEffect(() => {
     const onSync = (ev: Event) => {
       const detail = (ev as CustomEvent<FloatingCardLayout>).detail;
       if (detail) setLayout(detail);
     };
-    window.addEventListener(SYNC_EVENT, onSync);
-    return () => window.removeEventListener(SYNC_EVENT, onSync);
-  }, []);
+    window.addEventListener(syncEvent, onSync);
+    return () => window.removeEventListener(syncEvent, onSync);
+  }, [syncEvent]);
+
+  const reportRect = useCallback(() => {
+    if (!onCardRectChange) return;
+    const el = cardRef.current;
+    if (!el) {
+      onCardRectChange(null);
+      return;
+    }
+    const l = el.offsetLeft;
+    const t = el.offsetTop;
+    const w = el.offsetWidth;
+    const h = el.offsetHeight;
+    if (w > 0 && h > 0) {
+      onCardRectChange({left: l, top: t, right: l + w, bottom: t + h});
+    }
+  }, [onCardRectChange]);
+
+  useEffect(() => {
+    if (!onCardRectChange) return;
+    reportRect();
+    const el = cardRef.current;
+    let ro: ResizeObserver | null = null;
+    if (el && typeof ResizeObserver === 'function') {
+      ro = new ResizeObserver(reportRect);
+      ro.observe(el);
+    }
+    window.addEventListener('resize', reportRect);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', reportRect);
+    };
+  }, [onCardRectChange, reportRect, layout]);
+
+  useEffect(() => {
+    return () => {
+      onCardRectChange?.(null);
+    };
+  }, [onCardRectChange]);
 
   const clampToParent = useCallback(() => {
     if (dragStateRef.current) return;
@@ -198,11 +266,11 @@ export function FloatingResultFrame({
     const ph = parent.clientHeight;
     if (pw <= 0 || ph <= 0) return;
 
-    const maxW = Math.max(MIN_W, Math.min(MAX_W, pw - 16));
-    const nw = clamp(cur.width, MIN_W, maxW);
-    const maxH = Math.max(MIN_H, ph - 16);
-    const nh = cur.height != null ? clamp(cur.height, MIN_H, maxH) : null;
-    const renderedH = nh ?? (el.offsetHeight || MIN_H);
+    const effMaxW = Math.max(minWidth, Math.min(maxWidth, pw - 16));
+    const nw = clamp(cur.width, minWidth, effMaxW);
+    const effMaxH = Math.max(minHeight, ph - 16);
+    const nh = cur.height != null ? clamp(cur.height, minHeight, effMaxH) : null;
+    const renderedH = nh ?? (el.offsetHeight || minHeight);
     const nx = cur.x != null ? clamp(cur.x, 6, Math.max(6, pw - nw - 6)) : null;
     const ny =
       cur.y != null ? clamp(cur.y, 6, Math.max(6, ph - Math.min(renderedH, ph - 12) - 6)) : null;
@@ -210,9 +278,9 @@ export function FloatingResultFrame({
     if (nx !== cur.x || ny !== cur.y || nw !== cur.width || nh !== cur.height) {
       const next = {...cur, x: nx, y: ny, width: nw, height: nh};
       setLayout(next);
-      persistLayout(next);
+      persistLayout(storageKey, syncEvent, next);
     }
-  }, []);
+  }, [minWidth, maxWidth, minHeight, storageKey, syncEvent]);
 
   // Re-clamp inside container when window resizes or scale changes
   useEffect(() => {
@@ -224,10 +292,13 @@ export function FloatingResultFrame({
     };
   }, [clampToParent, layout.scale]);
 
-  const commitLayout = useCallback((next: FloatingCardLayout) => {
-    setLayout(next);
-    persistLayout(next);
-  }, []);
+  const commitLayout = useCallback(
+    (next: FloatingCardLayout) => {
+      setLayout(next);
+      persistLayout(storageKey, syncEvent, next);
+    },
+    [storageKey, syncEvent],
+  );
 
   const startInteraction = useCallback(
     (mode: 'move' | 'resize-br' | 'resize-bl', e: ReactPointerEvent<HTMLElement>) => {
@@ -243,8 +314,8 @@ export function FloatingResultFrame({
       e.stopPropagation();
 
       const cRect = el.getBoundingClientRect();
-      const baseW = el.offsetWidth || cRect.width || MIN_W;
-      const baseH = el.offsetHeight || cRect.height || MIN_H;
+      const baseW = el.offsetWidth || cRect.width || minWidth;
+      const baseH = el.offsetHeight || cRect.height || minHeight;
       const scaleX = baseW > 0 && cRect.width > 0 ? cRect.width / baseW : 1;
       const scaleY = baseH > 0 && cRect.height > 0 ? cRect.height / baseH : 1;
 
@@ -280,26 +351,34 @@ export function FloatingResultFrame({
           return;
         }
 
-        const maxW = Math.max(MIN_W, Math.min(MAX_W, ds.parentW - 12));
-        const maxH = Math.max(MIN_H, ds.parentH - 12);
-        const ny = clamp(ds.startTop, 6, Math.max(6, ds.parentH - MIN_H - 6));
-        const nh = clamp(Math.round(ds.startH + dy), MIN_H, Math.max(MIN_H, Math.min(maxH, ds.parentH - ny - 6)));
+        const effMaxW = Math.max(minWidth, Math.min(maxWidth, ds.parentW - 12));
+        const effMaxH = Math.max(minHeight, ds.parentH - 12);
+        const ny = clamp(ds.startTop, 6, Math.max(6, ds.parentH - minHeight - 6));
+        const nh = clamp(
+          Math.round(ds.startH + dy),
+          minHeight,
+          Math.max(minHeight, Math.min(effMaxH, ds.parentH - ny - 6)),
+        );
 
         if (ds.mode === 'resize-br') {
-          const nx = clamp(ds.startLeft, 6, Math.max(6, ds.parentW - MIN_W - 6));
+          const nx = clamp(ds.startLeft, 6, Math.max(6, ds.parentW - minWidth - 6));
           const nw = clamp(
             Math.round(ds.startW + dx),
-            MIN_W,
-            Math.max(MIN_W, Math.min(maxW, ds.parentW - nx - 6)),
+            minWidth,
+            Math.max(minWidth, Math.min(effMaxW, ds.parentW - nx - 6)),
           );
           setLayout({...cur, x: Math.round(nx), y: Math.round(ny), width: nw, height: nh});
         } else {
           // resize-bl keeps right edge anchored
-          const rightEdge = clamp(ds.startLeft + ds.startW, MIN_W + 6, Math.max(MIN_W + 6, ds.parentW - 6));
+          const rightEdge = clamp(
+            ds.startLeft + ds.startW,
+            minWidth + 6,
+            Math.max(minWidth + 6, ds.parentW - 6),
+          );
           const nw = clamp(
             Math.round(ds.startW - dx),
-            MIN_W,
-            Math.max(MIN_W, Math.min(maxW, rightEdge - 6)),
+            minWidth,
+            Math.max(minWidth, Math.min(effMaxW, rightEdge - 6)),
           );
           const nx = Math.max(6, rightEdge - nw);
           setLayout({...cur, x: Math.round(nx), y: Math.round(ny), width: nw, height: nh});
@@ -309,7 +388,7 @@ export function FloatingResultFrame({
       const onUp = () => {
         if (dragStateRef.current) {
           dragStateRef.current = null;
-          persistLayout(layoutRef.current);
+          persistLayout(storageKey, syncEvent, layoutRef.current);
         }
         window.removeEventListener('pointermove', onMove);
         window.removeEventListener('pointerup', onUp);
@@ -320,7 +399,7 @@ export function FloatingResultFrame({
       window.addEventListener('pointerup', onUp);
       window.addEventListener('pointercancel', onUp);
     },
-    [],
+    [minWidth, maxWidth, minHeight, storageKey, syncEvent],
   );
 
   const handleScaleDelta = (delta: number) => {
@@ -329,34 +408,41 @@ export function FloatingResultFrame({
     const el = cardRef.current;
     const parent = el?.offsetParent as HTMLElement | null;
     const ratio = nextScale / (cur.scale || 1);
-    const maxW = parent ? Math.max(MIN_W, Math.min(MAX_W, parent.clientWidth - 16)) : MAX_W;
-    const nextW = clamp(Math.round(cur.width * ratio), MIN_W, maxW);
-    const maxH = parent ? Math.max(MIN_H, parent.clientHeight - 16) : 1200;
-    const nextH = cur.height != null ? clamp(Math.round(cur.height * ratio), MIN_H, maxH) : null;
-    const estH = nextH ?? Math.round((el?.offsetHeight || MIN_H) * ratio);
+    const effMaxW = parent
+      ? Math.max(minWidth, Math.min(maxWidth, parent.clientWidth - 16))
+      : maxWidth;
+    const nextW = clamp(Math.round(cur.width * ratio), minWidth, effMaxW);
+    const effMaxH = parent ? Math.max(minHeight, parent.clientHeight - 16) : 1200;
+    const nextH =
+      cur.height != null ? clamp(Math.round(cur.height * ratio), minHeight, effMaxH) : null;
+    const estH = nextH ?? Math.round((el?.offsetHeight || minHeight) * ratio);
     const nextX =
       cur.x != null && parent ? clamp(cur.x, 6, Math.max(6, parent.clientWidth - nextW - 6)) : cur.x;
     const nextY =
       cur.y != null && parent
-        ? clamp(cur.y, 6, Math.max(6, parent.clientHeight - Math.min(estH, parent.clientHeight - 12) - 6))
+        ? clamp(
+            cur.y,
+            6,
+            Math.max(6, parent.clientHeight - Math.min(estH, parent.clientHeight - 12) - 6),
+          )
         : cur.y;
     commitLayout({...cur, scale: nextScale, width: nextW, height: nextH, x: nextX, y: nextY});
   };
 
   const handleReset = () => {
-    commitLayout(DEFAULT_LAYOUT);
+    commitLayout(makeDefaultLayout(defaultWidth));
   };
 
   const isCustom =
     layout.x !== null ||
     layout.y !== null ||
     layout.height !== null ||
-    layout.width !== DEFAULT_LAYOUT.width ||
+    layout.width !== defaultWidth ||
     layout.scale !== 1;
 
   const isDefaultPos = layout.x === null || layout.y === null;
   const posStyle = isDefaultPos
-    ? {top: 44, right: 102}
+    ? {top: defaultPos.top, right: defaultPos.right}
     : {left: layout.x as number, top: layout.y as number};
 
   return (
@@ -441,13 +527,15 @@ export function FloatingResultFrame({
         {body}
       </ScaledSlot>
 
-      {/* Sticky Footer (cross-browser transform scale) */}
-      <ScaledSlot
-        scale={Math.min(1.15, Math.max(0.9, layout.scale))}
-        className="relative border-t border-white/[0.08] bg-[#070a10] p-3"
-      >
-        {footer}
-      </ScaledSlot>
+      {/* Optional Sticky Footer (cross-browser transform scale) */}
+      {footer != null && footer !== false && (
+        <ScaledSlot
+          scale={Math.min(1.15, Math.max(0.9, layout.scale))}
+          className="relative border-t border-white/[0.08] bg-[#070a10] p-3"
+        >
+          {footer}
+        </ScaledSlot>
+      )}
 
       {/* Corner Resize Handles (Bottom-Left & Bottom-Right) */}
       <div

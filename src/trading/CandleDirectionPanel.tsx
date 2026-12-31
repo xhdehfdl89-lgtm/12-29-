@@ -44,7 +44,7 @@ export function CandleDirectionPanel({
   modeTfLabel,
   allTrades,
   curSet,
-  setSize = 3,
+  setSize = 10,
   feeRate = 0.05,
   onApplyPlan,
   onDownloadReport,
@@ -76,7 +76,7 @@ export function CandleDirectionPanel({
     plan.confidence === 'high'
       ? {
           text: '신뢰도 높음 (30판+)',
-          cls: 'border-[#10d69c]/45 bg-[#10d69c]/15 text-[#6ee7b7]',
+          cls: 'border-[#00e68a]/45 bg-[#00e68a]/15 text-[#4fffb0]',
         }
       : plan.confidence === 'mid'
         ? {
@@ -161,7 +161,7 @@ export function CandleDirectionPanel({
           />
         </div>
 
-        <div className="grid grid-cols-10 sm:grid-cols-[repeat(20,minmax(0,1fr))] gap-1">
+        <div className="grid grid-cols-5 sm:grid-cols-10 gap-1">
           {Array.from({length: target}, (_, i) => {
             const it = items[i];
             const res = it ? resolveTradeResult(it, 'candle') : null;
@@ -336,9 +336,9 @@ export function CandleDirectionPanel({
             <span
               className={`font-mono-num font-bold ${
                 plan.planExp1x > 0
-                  ? 'text-[#10d69c]'
+                  ? 'text-[#00e68a]'
                   : plan.planExp1x < 0
-                    ? 'text-[#ff4d67]'
+                    ? 'text-[#ff3855]'
                     : 'text-zinc-300'
               }`}
             >
@@ -360,8 +360,8 @@ export function CandleDirectionPanel({
             <span
               className={`font-mono-num font-bold ${
                 plan.planCumAtRecLev >= 0
-                  ? 'text-[#10d69c]'
-                  : 'text-[#ff4d67]'
+                  ? 'text-[#00e68a]'
+                  : 'text-[#ff3855]'
               }`}
             >
               {plan.total >= 3 ? fmtSigned(plan.planCumAtRecLev, 1) : '-'}
@@ -550,8 +550,8 @@ export function CandleDirectionPanel({
                         isFlat
                           ? 'text-slate-300'
                           : isWin
-                            ? 'text-[#10d69c]'
-                            : 'text-[#ff4d67]'
+                            ? 'text-[#00e68a]'
+                            : 'text-[#ff3855]'
                       }`}
                     >
                       {fmtSigned(liq ? -100 : dispPct, 2)}

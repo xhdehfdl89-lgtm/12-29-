@@ -34,8 +34,8 @@ const fmtPf = (pf: number | null) => {
 
 const toneText = (v: number | null) => {
   if (v == null || !Number.isFinite(v)) return 'text-zinc-400';
-  if (v > 0) return 'text-[#10d69c]';
-  if (v < 0) return 'text-[#ff4d67]';
+  if (v > 0) return 'text-[#00e68a]';
+  if (v < 0) return 'text-[#ff3855]';
   return 'text-zinc-300';
 };
 
@@ -69,14 +69,14 @@ function StatsColumn({
 }) {
   const accentMap = {
     emerald: {
-      title: 'text-[#6ee7b7]',
-      border: highlight ? 'border-[#10d69c]/75 bg-[#10d69c]/10' : 'border-slate-800/90 bg-[#080c14]',
-      tag: 'bg-[#10d69c]/20 text-[#6ee7b7] border-[#10d69c]/45',
+      title: 'text-[#4fffb0]',
+      border: highlight ? 'border-[#00e68a]/75 bg-[#00e68a]/10' : 'border-slate-800/90 bg-[#080c14]',
+      tag: 'bg-[#00e68a]/20 text-[#4fffb0] border-[#00e68a]/45',
     },
     sky: {
-      title: 'text-[#7dd3fc]',
+      title: 'text-[#4fffb0]',
       border: highlight ? 'border-[#38bdf8]/75 bg-[#38bdf8]/10' : 'border-slate-800/90 bg-[#080c14]',
-      tag: 'bg-[#38bdf8]/20 text-[#bae6fd] border-[#38bdf8]/45',
+      tag: 'bg-[#38bdf8]/20 text-[#9effd3] border-[#38bdf8]/45',
     },
     amber: {
       title: 'text-[#fcd34d]',
@@ -84,9 +84,9 @@ function StatsColumn({
       tag: 'bg-[#f59e0b]/20 text-[#fde68a] border-[#f59e0b]/45',
     },
     rose: {
-      title: 'text-[#fda4af]',
-      border: highlight ? 'border-[#ff4d67]/75 bg-[#ff4d67]/10' : 'border-slate-800/90 bg-[#080c14]',
-      tag: 'bg-[#ff4d67]/20 text-[#fecdd3] border-[#ff4d67]/45',
+      title: 'text-[#ff7589]',
+      border: highlight ? 'border-[#ff3855]/75 bg-[#ff3855]/10' : 'border-slate-800/90 bg-[#080c14]',
+      tag: 'bg-[#ff3855]/20 text-[#ffadb9] border-[#ff3855]/45',
     },
     violet: {
       title: 'text-[#c4b5fd]',
@@ -115,10 +115,10 @@ function StatsColumn({
             stats.count === 0
               ? 'text-slate-600'
               : stats.wr >= 55
-                ? 'text-[#10d69c]'
+                ? 'text-[#00e68a]'
                 : stats.wr >= 45
                   ? 'text-zinc-100'
-                  : 'text-[#ff4d67]'
+                  : 'text-[#ff3855]'
           }`}
         >
           {stats.count > 0 ? `${stats.wr.toFixed(1)}%` : '-'}
@@ -148,16 +148,16 @@ function StatsColumn({
             stats.pf == null
               ? 'text-slate-500'
               : stats.pf >= 1.3
-                ? 'text-[#10d69c]'
+                ? 'text-[#00e68a]'
                 : stats.pf >= 1
                   ? 'text-zinc-200'
-                  : 'text-[#ff4d67]'
+                  : 'text-[#ff3855]'
           }
         />
         <StatRow
           label="최대낙폭 MDD"
           value={stats.count > 0 ? `-${stats.mddPct.toFixed(1)}%` : '-'}
-          valueClass={stats.count > 0 && stats.mddPct >= 30 ? 'text-[#fda4af]' : 'text-slate-300'}
+          valueClass={stats.count > 0 && stats.mddPct >= 30 ? 'text-[#ff7589]' : 'text-slate-300'}
         />
         <StatRow
           label="청산 / 보유봉"
@@ -166,7 +166,7 @@ function StatsColumn({
               ? `${stats.liqs}회 · ${stats.avgBars != null ? `${stats.avgBars.toFixed(1)}봉` : '-'}`
               : '-'
           }
-          valueClass={stats.liqs > 0 ? 'text-[#ff4d67]' : 'text-slate-300'}
+          valueClass={stats.liqs > 0 ? 'text-[#ff3855]' : 'text-slate-300'}
         />
       </div>
     </div>
@@ -185,10 +185,10 @@ function VerdictChip({
   tone: 'emerald' | 'sky' | 'amber' | 'rose' | 'violet' | 'muted';
 }) {
   const cls = {
-    emerald: 'border-[#10d69c]/45 bg-[#10d69c]/10 text-[#6ee7b7]',
-    sky: 'border-[#38bdf8]/45 bg-[#38bdf8]/10 text-[#7dd3fc]',
+    emerald: 'border-[#00e68a]/45 bg-[#00e68a]/10 text-[#4fffb0]',
+    sky: 'border-[#38bdf8]/45 bg-[#38bdf8]/10 text-[#4fffb0]',
     amber: 'border-[#f59e0b]/45 bg-[#f59e0b]/10 text-[#fcd34d]',
-    rose: 'border-[#ff4d67]/45 bg-[#ff4d67]/10 text-[#fda4af]',
+    rose: 'border-[#ff3855]/45 bg-[#ff3855]/10 text-[#ff7589]',
     violet: 'border-[#a78bfa]/45 bg-[#a78bfa]/10 text-[#c4b5fd]',
     muted: 'border-slate-700/80 bg-[#0d1320] text-slate-300',
   }[tone];
@@ -312,7 +312,7 @@ export function SkillInsightsPanel({
 
   const reliability =
     activeTrades.length >= 40
-      ? {label: '높음', cls: 'text-[#6ee7b7] border-[#10d69c]/45 bg-[#10d69c]/10'}
+      ? {label: '높음', cls: 'text-[#4fffb0] border-[#00e68a]/45 bg-[#00e68a]/10'}
       : activeTrades.length >= 15
         ? {label: '보통', cls: 'text-[#fcd34d] border-[#f59e0b]/45 bg-[#f59e0b]/10'}
         : {label: '표본 수집 중', cls: 'text-slate-300 border-slate-700 bg-slate-800/60'};
@@ -370,7 +370,7 @@ export function SkillInsightsPanel({
                 }}
                 className={`px-2.5 h-7 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                   active
-                    ? 'bg-[#38bdf8]/20 text-[#bae6fd] border border-[#38bdf8]/55'
+                    ? 'bg-[#38bdf8]/20 text-[#9effd3] border border-[#38bdf8]/55'
                     : 'text-slate-400 border border-transparent hover:text-zinc-100 hover:bg-white/5'
                 }`}
               >
@@ -493,9 +493,9 @@ export function SkillInsightsPanel({
 
             {partial.totalTracked > 0 && (
               <div className="grid grid-cols-3 gap-2 text-center">
-                <div className="rounded-lg border border-[#10d69c]/30 bg-[#10d69c]/8 py-1.5 px-2">
-                  <div className="text-[9.5px] text-[#6ee7b7]">반익이 방어/우세</div>
-                  <div className="text-[13px] font-extrabold font-mono-num text-[#10d69c]">
+                <div className="rounded-lg border border-[#00e68a]/30 bg-[#00e68a]/8 py-1.5 px-2">
+                  <div className="text-[9.5px] text-[#4fffb0]">반익이 방어/우세</div>
+                  <div className="text-[13px] font-extrabold font-mono-num text-[#00e68a]">
                     {partial.savedByHalf}건
                   </div>
                 </div>
@@ -535,8 +535,8 @@ export function SkillInsightsPanel({
                         <span
                           className={`px-1 rounded text-[9px] font-bold ${
                             row.side === 'LONG'
-                              ? 'bg-[#10d69c]/15 text-[#6ee7b7]'
-                              : 'bg-[#ff4d67]/15 text-[#fda4af]'
+                              ? 'bg-[#00e68a]/15 text-[#4fffb0]'
+                              : 'bg-[#ff3855]/15 text-[#ff7589]'
                           }`}
                         >
                           {row.side === 'LONG' ? '롱' : '숏'}
@@ -544,7 +544,7 @@ export function SkillInsightsPanel({
                         <span className="text-slate-300 truncate">{row.symbol}</span>
                         <span className="text-slate-500">{row.tf}</span>
                         {row.mode === 'exact' && (
-                          <span className="text-[8.5px] text-[#7dd3fc]">정밀</span>
+                          <span className="text-[8.5px] text-[#4fffb0]">정밀</span>
                         )}
                         {row.mode === 'reconstructed' && (
                           <span className="text-[8.5px] text-slate-500">역산</span>
@@ -562,7 +562,7 @@ export function SkillInsightsPanel({
                             Math.abs(row.diffPct) < 0.05
                               ? 'text-slate-500'
                               : row.diffPct > 0
-                                ? 'text-[#10d69c]'
+                                ? 'text-[#00e68a]'
                                 : 'text-[#fcd34d]'
                           }`}
                         >
@@ -675,7 +675,7 @@ export function SkillInsightsPanel({
                     }}
                     className={`px-1.5 h-6 rounded text-[10px] font-mono-num font-bold cursor-pointer ${
                       slLev === lv
-                        ? 'bg-[#38bdf8]/25 text-[#bae6fd] border border-[#38bdf8]/50'
+                        ? 'bg-[#38bdf8]/25 text-[#9effd3] border border-[#38bdf8]/50'
                         : 'text-slate-400 border border-transparent hover:text-zinc-200'
                     }`}
                   >
@@ -689,7 +689,7 @@ export function SkillInsightsPanel({
             <div className="rounded-lg border border-slate-800/80 bg-[#080c14] p-2.5 space-y-2">
               <div className="flex items-center justify-between text-[10px] text-slate-400">
                 <span>SL 폭별 예상 복리 수익률 (막대 클릭으로 상세 확인)</span>
-                <span className="font-mono-num text-[#7dd3fc]">
+                <span className="font-mono-num text-[#4fffb0]">
                   MAE 기록 {sl.maeTracked}/{sl.total}건
                 </span>
               </div>
@@ -724,8 +724,8 @@ export function SkillInsightsPanel({
                           isBest
                             ? 'bg-gradient-to-t from-[#0284c7] to-[#38bdf8]'
                             : c.cumPct >= 0
-                              ? 'bg-[#10d69c]/75 group-hover:bg-[#10d69c]'
-                              : 'bg-[#ff4d67]/75 group-hover:bg-[#ff4d67]'
+                              ? 'bg-[#00e68a]/75 group-hover:bg-[#00e68a]'
+                              : 'bg-[#ff3855]/75 group-hover:bg-[#ff3855]'
                         }`}
                         style={{
                           position: 'absolute',
@@ -748,7 +748,7 @@ export function SkillInsightsPanel({
                       onClick={() => setSelectedSlIdx(idx)}
                       className={`truncate cursor-pointer ${
                         isBest
-                          ? 'text-[#7dd3fc] font-extrabold'
+                          ? 'text-[#4fffb0] font-extrabold'
                           : isSel
                             ? 'text-zinc-100 font-bold'
                             : 'text-slate-500'
@@ -767,7 +767,7 @@ export function SkillInsightsPanel({
                   <div className="text-[9.5px] text-slate-400">
                     선택 SL {activeSlCand.slLevPct == null ? '(없음)' : `(${slLev}x)`}
                   </div>
-                  <div className="text-[12.5px] font-extrabold font-mono-num text-[#7dd3fc]">
+                  <div className="text-[12.5px] font-extrabold font-mono-num text-[#4fffb0]">
                     {activeSlCand.slLevPct == null
                       ? '무제한'
                       : `-${activeSlCand.slLevPct}%`}
@@ -798,7 +798,7 @@ export function SkillInsightsPanel({
                 </div>
                 <div className="rounded-lg border border-slate-800 bg-[#080c14] py-1.5 px-2">
                   <div className="text-[9.5px] text-slate-400">MDD / 손절발동</div>
-                  <div className="text-[12.5px] font-extrabold font-mono-num text-[#fda4af]">
+                  <div className="text-[12.5px] font-extrabold font-mono-num text-[#ff7589]">
                     -{activeSlCand.mddPct.toFixed(1)}%
                   </div>
                   <div className="text-[9px] font-mono-num text-slate-400">
@@ -817,13 +817,13 @@ export function SkillInsightsPanel({
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[10px] font-mono-num">
                   <div>
                     <span className="text-slate-500 block text-[9px]">수익거래 평균 역행</span>
-                    <span className="text-[#6ee7b7] font-bold">
+                    <span className="text-[#4fffb0] font-bold">
                       {sl.winMaeAvg1x != null ? `-${(sl.winMaeAvg1x * slLev).toFixed(1)}%` : '-'}
                     </span>
                   </div>
                   <div>
                     <span className="text-slate-500 block text-[9px]">수익거래 75%선</span>
-                    <span className="text-[#7dd3fc] font-bold">
+                    <span className="text-[#4fffb0] font-bold">
                       {sl.winMaeP75_1x != null ? `-${(sl.winMaeP75_1x * slLev).toFixed(1)}%` : '-'}
                     </span>
                   </div>
@@ -835,7 +835,7 @@ export function SkillInsightsPanel({
                   </div>
                   <div>
                     <span className="text-slate-500 block text-[9px]">손실거래 평균 역행</span>
-                    <span className="text-[#fda4af] font-bold">
+                    <span className="text-[#ff7589] font-bold">
                       {sl.lossMaeAvg1x != null ? `-${(sl.lossMaeAvg1x * slLev).toFixed(1)}%` : '-'}
                     </span>
                   </div>
@@ -869,7 +869,7 @@ export function SkillInsightsPanel({
                       }}
                       className={`px-1.5 h-6 rounded text-[10px] font-mono-num font-bold cursor-pointer ${
                         slLev === lv
-                          ? 'bg-[#10d69c]/25 text-[#6ee7b7] border border-[#10d69c]/50'
+                          ? 'bg-[#00e68a]/25 text-[#4fffb0] border border-[#00e68a]/50'
                           : 'text-slate-400 border border-transparent hover:text-zinc-200'
                       }`}
                     >
@@ -889,7 +889,7 @@ export function SkillInsightsPanel({
                 <div className="rounded-lg border border-slate-800/80 bg-[#080c14] p-2.5 space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-400">
                     <span>반익 목표 %별 예상 복리 수익률 (막대 클릭으로 상세 확인)</span>
-                    <span className="font-mono-num text-[#6ee7b7]">
+                    <span className="font-mono-num text-[#4fffb0]">
                       분석 {tp.total}건
                       {sl.best?.slLevPct != null && tp.best?.tpLevPct != null
                         ? ` · 추천 손익비 약 ${(tp.best.tpLevPct / sl.best.slLevPct).toFixed(2)}:1`
@@ -914,7 +914,7 @@ export function SkillInsightsPanel({
                           onClick={() => setSelectedTpIdx(idx)}
                           title={`반익 ${c.tpLevPct == null ? '없음' : `+${c.tpLevPct}%`} · 복리 ${fmtSigned(c.cumPct, 1)} · 승률 ${c.wr.toFixed(1)}% · 도달 ${c.hitRate.toFixed(0)}%`}
                           className={`group relative h-full flex flex-col justify-end rounded-sm transition-colors cursor-pointer ${
-                            isSel ? 'bg-white/6 ring-1 ring-[#10d69c]/65' : 'hover:bg-white/4'
+                            isSel ? 'bg-white/6 ring-1 ring-[#00e68a]/65' : 'hover:bg-white/4'
                           }`}
                         >
                           <div
@@ -924,10 +924,10 @@ export function SkillInsightsPanel({
                           <div
                             className={`w-full rounded-[2px] transition-all ${
                               isBest
-                                ? 'bg-gradient-to-t from-[#059669] to-[#34d399]'
+                                ? 'bg-gradient-to-t from-[#00b86b] to-[#38bdf8]'
                                 : c.cumPct >= 0
                                   ? 'bg-[#38bdf8]/70 group-hover:bg-[#38bdf8]'
-                                  : 'bg-[#ff4d67]/70 group-hover:bg-[#ff4d67]'
+                                  : 'bg-[#ff3855]/70 group-hover:bg-[#ff3855]'
                             }`}
                             style={{
                               position: 'absolute',
@@ -950,7 +950,7 @@ export function SkillInsightsPanel({
                           onClick={() => setSelectedTpIdx(idx)}
                           className={`truncate cursor-pointer ${
                             isBest
-                              ? 'text-[#6ee7b7] font-extrabold'
+                              ? 'text-[#4fffb0] font-extrabold'
                               : isSel
                                 ? 'text-zinc-100 font-bold'
                                 : 'text-slate-500'
@@ -970,7 +970,7 @@ export function SkillInsightsPanel({
                         <div className="text-[9.5px] text-slate-400">
                           선택 반익 {activeTpCand.tpLevPct == null ? '(없음)' : `(${slLev}x)`}
                         </div>
-                        <div className="text-[12.5px] font-extrabold font-mono-num text-[#6ee7b7]">
+                        <div className="text-[12.5px] font-extrabold font-mono-num text-[#4fffb0]">
                           {activeTpCand.tpLevPct == null
                             ? '100% 홀딩'
                             : `+${activeTpCand.tpLevPct}%`}
@@ -1001,12 +1001,12 @@ export function SkillInsightsPanel({
                       </div>
                       <div className="rounded-lg border border-slate-800 bg-[#080c14] py-1.5 px-2">
                         <div className="text-[9.5px] text-slate-400">도달률 / MDD</div>
-                        <div className="text-[12.5px] font-extrabold font-mono-num text-[#7dd3fc]">
+                        <div className="text-[12.5px] font-extrabold font-mono-num text-[#4fffb0]">
                           {activeTpCand.tpLevPct == null
                             ? '-'
                             : `${activeTpCand.hitRate.toFixed(0)}%`}
                         </div>
-                        <div className="text-[9px] font-mono-num text-[#fda4af]">
+                        <div className="text-[9px] font-mono-num text-[#ff7589]">
                           MDD -{activeTpCand.mddPct.toFixed(1)}%
                         </div>
                       </div>
@@ -1021,13 +1021,13 @@ export function SkillInsightsPanel({
                       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[10px] font-mono-num">
                         <div>
                           <span className="text-slate-500 block text-[9px]">수익 평균 고점</span>
-                          <span className="text-[#6ee7b7] font-bold">
+                          <span className="text-[#4fffb0] font-bold">
                             {tp.winMfeAvg1x != null ? `+${(tp.winMfeAvg1x * slLev).toFixed(1)}%` : '-'}
                           </span>
                         </div>
                         <div>
                           <span className="text-slate-500 block text-[9px]">수익 중앙(50%)</span>
-                          <span className="text-[#7dd3fc] font-bold">
+                          <span className="text-[#4fffb0] font-bold">
                             {tp.winMfeP50_1x != null ? `+${(tp.winMfeP50_1x * slLev).toFixed(1)}%` : '-'}
                           </span>
                         </div>
@@ -1039,7 +1039,7 @@ export function SkillInsightsPanel({
                         </div>
                         <div>
                           <span className="text-slate-500 block text-[9px]">손실 중 최고점</span>
-                          <span className="text-[#fda4af] font-bold">
+                          <span className="text-[#ff7589] font-bold">
                             {tp.lossMfeAvg1x != null ? `+${(tp.lossMfeAvg1x * slLev).toFixed(1)}%` : '-'}
                           </span>
                         </div>
@@ -1102,9 +1102,9 @@ export function SkillInsightsPanel({
                   </thead>
                   <tbody className="divide-y divide-slate-800/50">
                     {[
-                      {label: '1H 추세추종', st: trend.h1Follow, c: 'text-[#7dd3fc]'},
-                      {label: '1H 역추세', st: trend.h1Counter, c: 'text-[#fda4af]'},
-                      {label: '4H 추세추종', st: trend.h4Follow, c: 'text-[#6ee7b7]'},
+                      {label: '1H 추세추종', st: trend.h1Follow, c: 'text-[#4fffb0]'},
+                      {label: '1H 역추세', st: trend.h1Counter, c: 'text-[#ff7589]'},
+                      {label: '4H 추세추종', st: trend.h4Follow, c: 'text-[#4fffb0]'},
                       {label: '4H 역추세', st: trend.h4Counter, c: 'text-[#fcd34d]'},
                     ].map(({label, st, c}) => (
                       <tr key={label}>

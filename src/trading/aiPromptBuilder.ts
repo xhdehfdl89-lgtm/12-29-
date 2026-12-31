@@ -43,7 +43,7 @@ export const AI_PROMPT_TABS: AiPromptTabDef[] = [
   {id: 'core', label: '핵심', desc: '종합·진입/청산 분리·제거·검증'},
   {id: 'entry', label: '진입', desc: 'MA200·타점·TF/방향·A급 자리'},
   {id: 'exit', label: '청산', desc: 'SL·반익절·전량TP/트레일링·손익비'},
-  {id: 'risk', label: '리스크', desc: '배율·연패틸트·습관·3판 미션'},
+  {id: 'risk', label: '리스크', desc: '배율·연패틸트·습관·10판 세트 미션'},
 ];
 
 export interface AiPromptTopicDef {
@@ -120,8 +120,8 @@ export const AI_PROMPT_TOPICS: AiPromptTopicDef[] = [
     title: '진입 타점·지정가·마감 확인',
     shortDesc: 'MAE 깊이 분석: 추격진입·이른 지정가·봉마감 진단',
     badge: '타점',
-    accent: 'text-cyan-300',
-    btnCls: `${BASE_BTN} hover:border-cyan-400/55 hover:bg-cyan-500/12`,
+    accent: 'text-emerald-300',
+    btnCls: `${BASE_BTN} hover:border-emerald-400/55 hover:bg-emerald-500/12`,
     activeCls: ACTIVE_CLS,
   },
   {
@@ -204,8 +204,8 @@ export const AI_PROMPT_TOPICS: AiPromptTopicDef[] = [
     title: '연패·틸트 추적 & 쿨다운 룰',
     shortDesc: '손절 직후 배율/역추세/승률 변화 + 중단 규칙',
     badge: '심리',
-    accent: 'text-orange-300',
-    btnCls: `${BASE_BTN} hover:border-orange-400/55 hover:bg-orange-500/12`,
+    accent: 'text-rose-300',
+    btnCls: `${BASE_BTN} hover:border-rose-400/55 hover:bg-rose-500/12`,
     activeCls: ACTIVE_CLS,
   },
   {
@@ -221,8 +221,8 @@ export const AI_PROMPT_TOPICS: AiPromptTopicDef[] = [
   {
     id: 'drill',
     tab: 'risk',
-    title: '다음 3판 승부 훈련 미션',
-    shortDesc: '딱 1규칙 고정 · 가위바위보처럼 3판씩 누적 훈련',
+    title: '다음 10판 세트 훈련 미션',
+    shortDesc: '딱 1규칙 고정 · 10판 = 1세트로 누적 훈련',
     badge: '미션',
     accent: 'text-sky-300',
     btnCls: 'border-sky-400/40 bg-sky-950/25 hover:border-sky-400/65 hover:bg-sky-500/16 text-sky-50',
@@ -612,22 +612,22 @@ function buildQuestionSection(topic: AiPromptTopicId): string {
     case 'drill':
       return [
         '[역할] 너는 체계적인 실전 트레이닝을 설계하는 **차티스트 헤드코치**야.',
-        '[질문] 나는 20판 연속 연습이 지루해서 금방 관두기 때문에, 가위·바위·보처럼 **딱 3판 = 1세트(3판 승부)**로 짧게 끊어 기록을 쌓고 있어. 아래 데이터를 바탕으로 **다음 3판 승부 × 5세트(총 15판) 맞춤 미션**을 설계해줘.',
+        '[질문] 나는 **딱 10판 = 1세트(10회 매매 세트)** 단위로 끊어서 집중 훈련하며 기록을 쌓고 있어. 아래 데이터를 바탕으로 **다음 10판 세트 × 3세트(총 30판) 맞춤 미션**을 설계해줘.',
         '1. 지금 데이터에서 가장 큰 누수를 막는 **딱 1가지 핵심 훈련 규칙**을 정하고 왜 그게 1순위인지 설명해줘.',
-        '2. 다음 3판 승부 동안 고정할 실전 세팅(주력 종목/TF, 배율 범위, 추세 필터, SL 무효화 기준, 반익절·트레일링 방식)을 1개 표로 만들어줘.',
-        '3. 5세트(15판) 누적 시 **합격 / 보완 / 즉시 중단** 수치 기준과, 매 3판 끝난 뒤 10초 만에 체크할 **1줄 복기 질문 2개**를 작성해줘.',
+        '2. 다음 10판 세트 동안 고정할 실전 세팅(주력 종목/TF, 배율 범위, 추세 필터, SL 무효화 기준, 반익절·트레일링 방식)을 1개 표로 만들어줘.',
+        '3. 3세트(30판) 누적 시 **합격 / 보완 / 즉시 중단** 수치 기준과, 매 10판 세트 끝난 뒤 10초 만에 체크할 **1줄 복기 질문 2개**를 작성해줘.',
       ].join('\n');
 
     case 'all':
     default:
       return [
         '[역할] 너는 실전 암호화폐 선물 트레이더를 전담 코칭하는 **기술적 차티스트 겸 리스크 매니저**야.',
-        '[질문] 나는 가위·바위·보처럼 **3판 승부(3판=1세트)**로 짧게 연습해 쌓은 데이터를 모았어. 아래 기록을 정밀하게 분석해서, 과최적화(숫자 하나 찍기) 없이 **보수적이고 바로 실행 가능한 종합 행동 로드맵**을 작성해줘.',
+        '[질문] 나는 **10판 = 1세트(10회 매매 세트)** 단위로 끊어 연습하며 데이터를 모았어. 아래 기록을 정밀하게 분석해서, 과최적화(숫자 하나 찍기) 없이 **보수적이고 바로 실행 가능한 종합 행동 로드맵**을 작성해줘.',
         '1. **진입 실력 vs 청산 실력 분리 판정** (방향 판독이 문제인지, SL·반익·트레일링 운용이 문제인지)',
         '2. **버려야 할 최악 조건 1개 & 주력 집중 조건 1개** (종목/TF/방향/MA200 추세 근거)',
         '3. **안전 배율 범위 & SL·반익·TP 권장 범위** (MAE/MFE 분포, 수수료 드래그, 최대 연패 낙폭 근거)',
         '4. **연패·틸트 & 고쳐야 할 매매 습관 TOP 3** (거래 #번호 근거 + If-Then 교정 규칙)',
-        '5. **다음 3판 승부(3판=1세트)에서 딱 1가지로 고정할 핵심 훈련 미션**',
+        '5. **다음 10판 세트(10판=1세트)에서 딱 1가지로 고정할 핵심 훈련 미션**',
       ].join('\n');
   }
 }

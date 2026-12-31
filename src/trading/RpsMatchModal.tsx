@@ -4,6 +4,20 @@ import {resolveTradeResult, type TradeLike} from './skillInsights';
 import {type ReportContext} from './reportExporter';
 import {buildAiPromptText} from './aiPromptBuilder';
 import {FloatingResultFrame} from './FloatingResultFrame';
+import {
+  INITIAL_BANKROLL,
+  computeSetStakeCurve,
+  fmtWon,
+  fmtWonCompact,
+  fmtWonCompactSigned,
+} from './bankrollStore';
+import {
+  BankrollViewToggle,
+  StakeGrowthChart,
+  StakeStepLadder,
+  useBankrollViewMode,
+  useCumBankroll,
+} from './BankrollStrip';
 
 export type RpsMode = 'game' | 'candle';
 
@@ -22,24 +36,29 @@ export interface RpsMatchSummary {
   totalTrades: number;
 }
 
+export const RPS_SET_SIZE = 10;
+
 export function computeRpsMatch(
   trades: TradeLike[],
   mode: RpsMode,
   matchIndexFromZero?: number,
 ): RpsMatchSummary | null {
   const n = Array.isArray(trades) ? trades.length : 0;
-  const totalMatches = Math.floor(n / 3);
+  const totalMatches = Math.floor(n / RPS_SET_SIZE);
   if (totalMatches <= 0) return null;
 
   let matchWins = 0;
   let matchLosses = 0;
   for (let m = 0; m < totalMatches; m++) {
-    const chunk = trades.slice(m * 3, m * 3 + 3);
-    const w = chunk.reduce((acc, it) => {
+    const chunk = trades.slice(m * RPS_SET_SIZE, m * RPS_SET_SIZE + RPS_SET_SIZE);
+    let w = 0;
+    let eqChunk = 1;
+    for (const it of chunk) {
       const res = resolveTradeResult(it, mode);
-      return acc + (res.won ? 1 : 0);
-    }, 0);
-    if (w >= 2) matchWins += 1;
+      if (res.won) w += 1;
+      eqChunk = Math.max(0, eqChunk * (1 + res.pct / 100));
+    }
+    if (w >= 6 || (w === 5 && eqChunk >= 1)) matchWins += 1;
     else matchLosses += 1;
   }
 
@@ -47,7 +66,7 @@ export function computeRpsMatch(
     matchIndexFromZero != null
       ? Math.max(0, Math.min(totalMatches - 1, matchIndexFromZero))
       : totalMatches - 1;
-  const items = trades.slice(idx * 3, idx * 3 + 3);
+  const items = trades.slice(idx * RPS_SET_SIZE, idx * RPS_SET_SIZE + RPS_SET_SIZE);
   let wins = 0;
   let losses = 0;
   let eq = 1;
@@ -60,8 +79,15 @@ export function computeRpsMatch(
     else losses += 1;
   }
 
+  const cumPct = (eq - 1) * 100;
   const verdict: RpsMatchSummary['verdict'] =
-    wins === 3 ? 'sweep' : wins === 2 ? 'win' : wins === 1 ? 'loss' : 'bust';
+    wins >= 8
+      ? 'sweep'
+      : wins >= 6 || (wins === 5 && cumPct >= 0)
+        ? 'win'
+        : wins >= 3
+          ? 'loss'
+          : 'bust';
 
   return {
     mode,
@@ -69,7 +95,7 @@ export function computeRpsMatch(
     items,
     wins,
     losses,
-    cumPct: (eq - 1) * 100,
+    cumPct,
     avgPct: items.length ? sum / items.length : 0,
     verdict,
     totalMatches,
@@ -131,7 +157,10 @@ export function RpsMatchWatcherModal({
   const prevCandleLenRef = useRef<number | null>(null);
   const lastSeqRef = useRef<number>(0);
 
+  const cumBankroll = useCumBankroll();
+  const [bankrollViewMode, setBankrollViewMode] = useBankrollViewMode();
   const [openSummary, setOpenSummary] = useState<RpsMatchSummary | null>(null);
+  const [hoverStep, setHoverStep] = useState<number | null>(null);
   const [copied, setCopied] = useState(false);
   const openedAtRef = useRef<number>(0);
   const nextGameRef = useRef(onStartNextGame);
@@ -139,7 +168,7 @@ export function RpsMatchWatcherModal({
   nextGameRef.current = onStartNextGame;
   nextCandleRef.current = onStartNextCandle;
 
-  // Detect NEW completion of a 3-round match (never fires on initial mount or delete)
+  // Detect NEW completion of a 10-round set (never fires on initial mount or delete)
   useEffect(() => {
     const curLen = gameTrades.length;
     if (prevGameLenRef.current === null) {
@@ -148,7 +177,7 @@ export function RpsMatchWatcherModal({
     }
     const prevLen = prevGameLenRef.current;
     prevGameLenRef.current = curLen;
-    if (curLen > prevLen && curLen >= 3 && curLen % 3 === 0) {
+    if (curLen > prevLen && curLen >= RPS_SET_SIZE && curLen % RPS_SET_SIZE === 0) {
       const s = computeRpsMatch(gameTrades, 'game');
       if (s) {
         setCopied(false);
@@ -165,7 +194,7 @@ export function RpsMatchWatcherModal({
     }
     const prevLen = prevCandleLenRef.current;
     prevCandleLenRef.current = curLen;
-    if (curLen > prevLen && curLen >= 3 && curLen % 3 === 0) {
+    if (curLen > prevLen && curLen >= RPS_SET_SIZE && curLen % RPS_SET_SIZE === 0) {
       const s = computeRpsMatch(candleTrades, 'candle');
       if (s) {
         setCopied(false);
@@ -246,24 +275,42 @@ export function RpsMatchWatcherModal({
     );
   }, [reportCtx]);
 
-  if (!openSummary) return null;
+  const setCurve = useMemo(() => {
+    if (!openSummary) return null;
+    return computeSetStakeCurve(
+      openSummary.items.map((it) => {
+        const res = resolveTradeResult(it, openSummary.mode);
+        return {
+          pct: res.pct,
+          liquidated: res.liquidated,
+          side: it.side,
+          symbol: it.symbol,
+        };
+      }),
+      INITIAL_BANKROLL,
+    );
+  }, [openSummary]);
+
+  if (!openSummary || !setCurve) return null;
 
   const isWin = openSummary.verdict === 'sweep' || openSummary.verdict === 'win';
   const verdictTitle =
     openSummary.verdict === 'sweep'
-      ? '완승! (3 : 0)'
+      ? openSummary.wins === RPS_SET_SIZE
+        ? `퍼펙트! (${openSummary.wins} : ${openSummary.losses})`
+        : `압승! (${openSummary.wins} : ${openSummary.losses})`
       : openSummary.verdict === 'win'
-        ? '승리! (2 : 1)'
+        ? `승리! (${openSummary.wins} : ${openSummary.losses})`
         : openSummary.verdict === 'loss'
-          ? '패배 (1 : 2)'
-          : '완패 (0 : 3)';
+          ? `패배 (${openSummary.wins} : ${openSummary.losses})`
+          : `완패 (${openSummary.wins} : ${openSummary.losses})`;
   const verdictSub =
     openSummary.verdict === 'sweep'
-      ? '퍼펙트 3연승! 이 감각 그대로 기록이 쌓였습니다.'
+      ? `${openSummary.wins}승 압도적 세트! 이 감각 그대로 데이터가 쌓였습니다.`
       : openSummary.verdict === 'win'
-        ? '3판 승부에서 이겼습니다! 한 판씩 누적하면 큰 데이터가 됩니다.'
+        ? '10판 세트에서 이겼습니다! 한 세트씩 누적하면 큰 데이터가 됩니다.'
         : openSummary.verdict === 'loss'
-          ? '아쉽지만 좋은 복기 데이터 3건이 저장됐습니다.'
+          ? '아쉽지만 좋은 복기 데이터 10건이 저장됐습니다.'
           : '잠깐 숨 고르고, 왜 털렸는지 AI 멘토에게 물어보세요.';
 
   const aiTarget = totalAll < 30 ? 30 : totalAll < 60 ? 60 : 100;
@@ -293,18 +340,22 @@ export function RpsMatchWatcherModal({
 
   return (
     <FloatingResultFrame
-      ariaLabel="3판 승부 결과 패널"
+      ariaLabel="10판 세트 결과 패널"
       zIndexClass="z-50"
+      storageKey="trading_rps_set10_layout_v1"
+      syncEvent="trading-rps-set10-layout"
+      defaultWidth={356}
+      minWidth={268}
       accentGradient={
         isWin
-          ? 'radial-gradient(320px 140px at 50% 0%, rgba(22, 199, 154, 0.14), transparent 72%)'
-          : 'radial-gradient(320px 140px at 50% 0%, rgba(244, 91, 105, 0.14), transparent 72%)'
+          ? 'radial-gradient(320px 140px at 50% 0%, rgba(0, 230, 138, 0.14), transparent 72%)'
+          : 'radial-gradient(320px 140px at 50% 0%, rgba(255, 56, 85, 0.14), transparent 72%)'
       }
       headerLeft={
         <>
-          <Trophy className={`w-3.5 h-3.5 shrink-0 ${isWin ? 'text-[#f0b44c]' : 'text-[#f45b69]'}`} />
+          <Trophy className={`w-3.5 h-3.5 shrink-0 ${isWin ? 'text-[#f0b44c]' : 'text-[#ff3855]'}`} />
           <span className="text-[11px] font-bold tracking-[-0.015em] text-[#eef2f7] truncate">
-            {openSummary.mode === 'candle' ? '봉판단' : '랜덤'} · 3판 #{openSummary.matchNum}
+            {openSummary.mode === 'candle' ? '봉판단' : '랜덤'} · 10판 세트 #{openSummary.matchNum}
           </span>
         </>
       }
@@ -312,12 +363,12 @@ export function RpsMatchWatcherModal({
       closeTitle="결과 패널 닫기 (Esc)"
       closeIcon={<X className="w-3.5 h-3.5" />}
       body={
-        <div className="space-y-3.5">
+        <div className="space-y-3">
           {/* Verdict */}
           <div className="text-center space-y-1">
             <div
-              className={`text-[26px] font-extrabold leading-none tracking-[-0.03em] font-mono-num ${
-                isWin ? 'text-[#16c79a]' : 'text-[#f45b69]'
+              className={`text-[24px] font-extrabold leading-none tracking-[-0.03em] font-mono-num ${
+                isWin ? 'text-[#00e68a]' : 'text-[#ff3855]'
               }`}
             >
               {verdictTitle}
@@ -325,50 +376,92 @@ export function RpsMatchWatcherModal({
             <p className="text-[11px] leading-snug text-slate-400">{verdictSub}</p>
           </div>
 
-          {/* 3-Round RPS Cards */}
-          <div className="grid grid-cols-3 gap-1.5">
+          {/* 10-Round Set Cards (5x2) */}
+          <div className="grid grid-cols-5 gap-1">
             {openSummary.items.map((it, i) => {
               const res = resolveTradeResult(it, openSummary.mode);
               const p = res.pct;
               const won = res.won;
-              const sideTxt = String(it.side || '').toUpperCase() === 'SHORT' ? '↓ 숏' : '↑ 롱';
+              const sideTxt = String(it.side || '').toUpperCase() === 'SHORT' ? '↓' : '↑';
               return (
                 <div
                   key={it.id || i}
-                  className={`rounded-xl border px-1.5 py-2.5 text-center space-y-0.5 ${
+                  title={`#${i + 1} ${String(it.side || '')} ${String(it.tf || '').toUpperCase()} ${p >= 0 ? '+' : ''}${p.toFixed(2)}%`}
+                  className={`rounded-lg border px-1 py-1.5 text-center space-y-0.5 ${
                     won
-                      ? 'border-[#16c79a]/35 bg-[#16c79a]/[0.07]'
-                      : 'border-[#f45b69]/32 bg-[#f45b69]/[0.07]'
+                      ? 'border-[#00e68a]/35 bg-[#00e68a]/[0.07]'
+                      : 'border-[#ff3855]/32 bg-[#ff3855]/[0.07]'
                   }`}
                 >
-                  <div className="text-[9.5px] font-medium text-slate-400">{i + 1}판</div>
+                  <div className="text-[9px] font-medium text-slate-400">#{i + 1}</div>
                   <div
-                    className={`text-base font-extrabold leading-none ${
-                      won ? 'text-[#16c79a]' : 'text-[#f45b69]'
+                    className={`text-xs font-extrabold leading-none ${
+                      won ? 'text-[#00e68a]' : 'text-[#ff3855]'
                     }`}
                   >
                     {won ? '승' : '패'}
                   </div>
-                  <div className="font-mono-num text-[10.5px] font-bold text-[#eef2f7]">
+                  <div className="font-mono-num text-[9.5px] font-bold text-[#eef2f7] truncate">
                     {p >= 0 ? '+' : ''}
-                    {p.toFixed(2)}%
+                    {p.toFixed(1)}%
                   </div>
-                  <div className="text-[9px] text-slate-400 truncate">
-                    {sideTxt} · {String(it.tf || '').toUpperCase()}
-                    {res.liquidated ? ' · 청산' : ''}
+                  <div className="text-[8.5px] text-slate-400 truncate">
+                    {sideTxt}
+                    {String(it.tf || '').toUpperCase()}
+                    {res.liquidated ? '·청' : ''}
                   </div>
                 </div>
               );
             })}
           </div>
 
+          {/* 10-Trade Percentage Results (Switchable Ladder / Bar Graph) */}
+          <div className="space-y-2 border-t border-white/[0.08] pt-2.5">
+            <div className="flex items-center justify-between gap-2 text-[10.5px] tabular-nums">
+              <div className="min-w-0 truncate font-semibold text-slate-300">
+                1~10판 수익률(%) · 100만 →{' '}
+                <span
+                  className={`font-mono-num font-extrabold ${
+                    setCurve.deltaWon >= 0 ? 'text-[#00e68a]' : 'text-[#ff3855]'
+                  }`}
+                >
+                  {fmtWon(setCurve.currentBal)}
+                </span>{' '}
+                <span
+                  className={`font-mono-num text-[10px] font-bold ${
+                    setCurve.deltaWon >= 0 ? 'text-[#4fffb0]' : 'text-[#ff7589]'
+                  }`}
+                >
+                  ({fmtWonCompactSigned(setCurve.deltaWon)})
+                </span>
+              </div>
+              <BankrollViewToggle mode={bankrollViewMode} onChange={setBankrollViewMode} />
+            </div>
+            {bankrollViewMode === 'steps' ? (
+              <StakeStepLadder
+                curve={setCurve}
+                layout="modal"
+                hoverIdx={hoverStep}
+                onHoverIdxChange={setHoverStep}
+              />
+            ) : (
+              <StakeGrowthChart
+                curve={setCurve}
+                height={88}
+                compact
+                hoverIdx={hoverStep}
+                onHoverIdxChange={setHoverStep}
+              />
+            )}
+          </div>
+
           {/* Stats Row — clean hairline dividers */}
           <div className="grid grid-cols-3 divide-x divide-white/[0.08] py-2 border-y border-white/[0.08] text-center font-mono-num">
             <div>
-              <div className="text-[9px] font-sans text-slate-500">3판 복리</div>
+              <div className="text-[9px] font-sans text-slate-500">10판 복리</div>
               <div
                 className={`text-[12px] font-bold mt-0.5 ${
-                  openSummary.cumPct >= 0 ? 'text-[#16c79a]' : 'text-[#f45b69]'
+                  openSummary.cumPct >= 0 ? 'text-[#00e68a]' : 'text-[#ff3855]'
                 }`}
               >
                 {openSummary.cumPct >= 0 ? '+' : ''}
@@ -376,14 +469,23 @@ export function RpsMatchWatcherModal({
               </div>
             </div>
             <div>
+              <div className="text-[9px] font-sans text-slate-500">누적 판돈</div>
+              <div
+                className={`text-[12px] font-bold mt-0.5 ${
+                  cumBankroll.bal >= INITIAL_BANKROLL
+                    ? 'text-[#f0b44c]'
+                    : 'text-[#ff3855]'
+                }`}
+                title={fmtWon(cumBankroll.bal)}
+              >
+                {fmtWonCompact(cumBankroll.bal)}
+              </div>
+            </div>
+            <div>
               <div className="text-[9px] font-sans text-slate-500">통산 전적</div>
               <div className="text-[12px] font-bold text-[#eef2f7] mt-0.5">
                 {openSummary.matchWins}승 {openSummary.matchLosses}패
               </div>
-            </div>
-            <div>
-              <div className="text-[9px] font-sans text-slate-500">누적 기록</div>
-              <div className="text-[12px] font-bold text-[#38bdf8] mt-0.5">{totalAll}회</div>
             </div>
           </div>
 
@@ -401,7 +503,7 @@ export function RpsMatchWatcherModal({
             <div className="h-1.5 w-full rounded-full bg-white/[0.07] overflow-hidden">
               <div
                 className={`h-full rounded-full transition-all ${
-                  aiReady ? 'bg-[#16c79a]' : 'bg-[#38bdf8]'
+                  aiReady ? 'bg-[#00e68a]' : 'bg-[#38bdf8]'
                 }`}
                 style={{width: `${aiProgressPct}%`}}
               />
@@ -417,13 +519,13 @@ export function RpsMatchWatcherModal({
             className="w-full inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-[#38bdf8]/50 bg-[#38bdf8]/16 hover:bg-[#38bdf8]/24 text-[12px] font-bold text-[#e0f2fe] cursor-pointer whitespace-nowrap"
           >
             <Play className="w-3.5 h-3.5" />
-            다음 3판 시작 (Space)
+            같은 차트에서 다음 10판 (Space)
           </button>
           <div className="grid grid-cols-2 gap-1.5">
             <button
               type="button"
               onClick={() => void handleCopyPrompt()}
-              className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-[#16c79a]/40 bg-[#16c79a]/12 hover:bg-[#16c79a]/20 text-[10.5px] font-semibold text-[#d1fae5] cursor-pointer whitespace-nowrap"
+              className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-[#00e68a]/40 bg-[#00e68a]/12 hover:bg-[#00e68a]/20 text-[10.5px] font-semibold text-[#e0f2fe] cursor-pointer whitespace-nowrap"
             >
               {copied ? (
                 <>

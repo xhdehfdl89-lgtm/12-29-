@@ -44,6 +44,7 @@ interface TrailStrategyModalProps {
   isGameMode: boolean;
   curSetNo: number;
   curSetProg: number;
+  setSize?: number;
   lev: number;
   feeRate: number;
   cfg: TrailCfg;
@@ -162,6 +163,7 @@ export const TrailStrategyModal: React.FC<TrailStrategyModalProps> = ({
   isGameMode,
   curSetNo,
   curSetProg,
+  setSize = 10,
   lev,
   feeRate,
   cfg,
@@ -364,7 +366,7 @@ export const TrailStrategyModal: React.FC<TrailStrategyModalProps> = ({
             <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[12px] text-slate-400">
               <span>{isGameMode ? "랜덤게임" : "봉판단"}</span>
               <span aria-hidden="true">·</span>
-              <span className="font-mono-num">세트 #{curSetNo} ({curSetProg}/3판)</span>
+              <span className="font-mono-num">세트 #{curSetNo} ({curSetProg}/{setSize}판)</span>
               <span aria-hidden="true">·</span>
               <span>
                 적용 중:{" "}

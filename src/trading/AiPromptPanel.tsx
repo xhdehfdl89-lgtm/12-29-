@@ -149,31 +149,35 @@ export function AiPromptPanel({
 
   const rpsMode: 'game' | 'candle' = cat === 'candle' ? 'candle' : 'game';
   const rpsStats = useMemo(() => {
+    const SET_SIZE = 10;
     if (!open) {
       return {
         n: 0,
         completed: 0,
         mw: 0,
         ml: 0,
-        curDots: ['empty', 'empty', 'empty'] as const,
+        curDots: Array.from({length: SET_SIZE}, () => 'empty' as const),
       };
     }
     const list = rpsMode === 'candle' ? ctx.candleTrades || [] : ctx.gameTrades || [];
     const n = list.length;
-    const completed = Math.floor(n / 3);
+    const completed = Math.floor(n / SET_SIZE);
     let mw = 0;
     let ml = 0;
     for (let m = 0; m < completed; m++) {
-      const chunk = list.slice(m * 3, m * 3 + 3);
-      const w = chunk.reduce(
-        (acc, it) => acc + (resolveTradeResult(it, rpsMode).won ? 1 : 0),
-        0,
-      );
-      if (w >= 2) mw += 1;
+      const chunk = list.slice(m * SET_SIZE, m * SET_SIZE + SET_SIZE);
+      let w = 0;
+      let eq = 1;
+      for (const it of chunk) {
+        const res = resolveTradeResult(it, rpsMode);
+        if (res.won) w += 1;
+        eq = Math.max(0, eq * (1 + res.pct / 100));
+      }
+      if (w >= 6 || (w === 5 && eq >= 1)) mw += 1;
       else ml += 1;
     }
-    const curStart = n === 0 ? 0 : n % 3 === 0 ? n - 3 : n - (n % 3);
-    const curDots = [0, 1, 2].map((i) => {
+    const curStart = n === 0 ? 0 : n % SET_SIZE === 0 ? n - SET_SIZE : n - (n % SET_SIZE);
+    const curDots = Array.from({length: SET_SIZE}, (_, i) => {
       const it = list[curStart + i];
       if (!it) return 'empty' as const;
       return resolveTradeResult(it, rpsMode).won ? ('win' as const) : ('loss' as const);
@@ -280,11 +284,11 @@ export function AiPromptPanel({
               </div>
               <div>
                 <div className="text-[9px] font-sans text-slate-500">익절</div>
-                <div className="text-[12px] font-bold text-[#16c79a] mt-0.5">{eb.fullTp}</div>
+                <div className="text-[12px] font-bold text-[#00e68a] mt-0.5">{eb.fullTp}</div>
               </div>
               <div>
                 <div className="text-[9px] font-sans text-slate-500">손절</div>
-                <div className="text-[12px] font-bold text-[#f45b69] mt-0.5">{eb.fullSl}</div>
+                <div className="text-[12px] font-bold text-[#ff3855] mt-0.5">{eb.fullSl}</div>
               </div>
               <div>
                 <div className="text-[9px] font-sans text-slate-500">청산</div>
@@ -297,22 +301,22 @@ export function AiPromptPanel({
             </div>
           )}
 
-          {/* 3-Round RPS Tracker — clean matte row */}
+          {/* 10-Round Set Tracker — clean matte row */}
           <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/[0.06]">
             <div className="min-w-0 space-y-0.5">
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5">
                 <span className="text-[10.5px] font-semibold text-slate-200 whitespace-nowrap">
-                  {rpsMode === 'candle' ? '봉판단' : '게임'} 3판 승부
+                  {rpsMode === 'candle' ? '봉판단' : '게임'} 10판 세트
                 </span>
-                <span className="inline-flex items-center gap-1">
+                <span className="inline-flex items-center gap-0.5">
                   {rpsStats.curDots.map((d, idx) => (
                     <span
                       key={idx}
                       className={`inline-block h-1.5 w-1.5 rounded-full ${
                         d === 'win'
-                          ? 'bg-[#16c79a]'
+                          ? 'bg-[#00e68a]'
                           : d === 'loss'
-                            ? 'bg-[#f45b69]'
+                            ? 'bg-[#ff3855]'
                             : 'bg-white/[0.15]'
                       }`}
                     />
@@ -373,7 +377,7 @@ export function AiPromptPanel({
                   onClick={() => void handleCopy(topic.id, topic.title)}
                   className={`group flex-1 min-w-0 rounded-lg border px-2.5 py-2 text-left cursor-pointer ${
                     isCopied
-                      ? 'border-[#16c79a]/55 bg-[#16c79a]/12 text-emerald-50'
+                      ? 'border-[#00e68a]/55 bg-[#00e68a]/12 text-emerald-50'
                       : 'border-white/[0.08] bg-white/[0.025] hover:border-white/[0.18] hover:bg-white/[0.055] text-[#eef2f7]'
                   }`}
                 >
@@ -383,7 +387,7 @@ export function AiPromptPanel({
                     </span>
                     <span
                       className={`inline-flex items-center gap-1 text-[9.5px] font-medium shrink-0 whitespace-nowrap ${
-                        isCopied ? 'text-[#16c79a]' : 'text-slate-500 group-hover:text-slate-300'
+                        isCopied ? 'text-[#00e68a]' : 'text-slate-500 group-hover:text-slate-300'
                       }`}
                     >
                       {isCopied ? (
@@ -442,7 +446,7 @@ export function AiPromptPanel({
                   <button
                     type="button"
                     onClick={() => setUserNote('')}
-                    className="text-[9.5px] text-slate-500 hover:text-[#f45b69] cursor-pointer"
+                    className="text-[9.5px] text-slate-500 hover:text-[#ff3855] cursor-pointer"
                   >
                     메모 비우기
                   </button>
