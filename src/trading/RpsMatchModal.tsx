@@ -176,10 +176,8 @@ export function computeRpsMatch(
 
 interface RpsMatchBannerProps {
   gameTrades: TradeLike[];
-  candleTrades?: TradeLike[];
   reportCtx: ReportContext;
   onStartNextGame: () => void;
-  onStartNextCandle?: () => void;
   onCopied?: (msg: string) => void;
   manualTrigger?: {mode: RpsMode; seq: number} | null;
   onOpenChange?: (open: boolean) => void;

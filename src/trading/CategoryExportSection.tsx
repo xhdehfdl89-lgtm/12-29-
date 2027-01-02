@@ -10,7 +10,6 @@ import {
 interface CategoryExportSectionProps {
   ctx: ReportContext;
   realCount?: number;
-  candleCount?: number;
   gameCount: number;
   liqCount: number;
   totalCount: number;

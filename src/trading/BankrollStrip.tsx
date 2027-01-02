@@ -1,4 +1,4 @@
-import {type ReactNode, useEffect, useId, useMemo, useRef, useState} from 'react';
+import {type ReactNode, createContext, useContext, useEffect, useId, useMemo, useRef, useState} from 'react';
 import {Calendar, SlidersHorizontal, TrendingDown, TrendingUp, X} from 'lucide-react';
 import {
   BANKROLL_FILTER_EVENT,
@@ -216,12 +216,12 @@ function CumSparkline({points, isPositive}: {points: number[]; isPositive: boole
   const areaD = `${lineD} L${toX(safePts.length - 1).toFixed(1)},${(H - padY).toFixed(1)} L${toX(0).toFixed(1)},${(H - padY).toFixed(1)} Z`;
   const lastX = toX(safePts.length - 1);
   const lastY = toY(safePts[safePts.length - 1]);
-  const stroke = isPositive ? '#00e68a' : '#ff3855';
+  const stroke = isPositive ? '#00c087' : '#f6465d';
 
   return (
     <svg
       viewBox={`0 0 ${W} ${H}`}
-      className="block h-[48px] w-full rounded-[6px] border border-white/[0.06] bg-[#06090f]"
+      className="block h-[48px] w-full rounded-[6px] border border-white/[0.06] bg-[#060607]"
       aria-label="선택 기간 누적 판돈 추이"
     >
       <defs>
@@ -241,7 +241,7 @@ function CumSparkline({points, isPositive}: {points: number[]; isPositive: boole
       />
       <path d={areaD} fill={`url(#spk-${id})`} />
       <path d={lineD} fill="none" stroke={stroke} strokeWidth={1.8} strokeLinejoin="round" />
-      <circle cx={lastX} cy={lastY} r={2.6} fill={isPositive ? '#4fffb0' : '#ff7589'} />
+      <circle cx={lastX} cy={lastY} r={2.6} fill={isPositive ? '#26d9a2' : '#ff6b81'} />
     </svg>
   );
 }
@@ -254,7 +254,7 @@ interface BankrollViewToggleProps {
 export function BankrollViewToggle({mode, onChange}: BankrollViewToggleProps) {
   return (
     <div
-      className="inline-flex shrink-0 items-center rounded-md border border-white/[0.09] bg-[#06090f] p-[2px]"
+      className="inline-flex shrink-0 items-center rounded-md border border-white/[0.09] bg-[#060607] p-[2px]"
       role="tablist"
       aria-label="매매 수익률 표시 방식"
     >
@@ -265,7 +265,7 @@ export function BankrollViewToggle({mode, onChange}: BankrollViewToggleProps) {
         onClick={() => onChange('steps')}
         className={`rounded-[4px] px-2 py-[2px] text-[10px] font-bold leading-tight whitespace-nowrap cursor-pointer ${
           mode === 'steps'
-            ? 'bg-[#1a2436] text-[#eef2f7]'
+            ? 'bg-[#1a2436] text-[#f4f4f5]'
             : 'text-slate-500 hover:text-slate-200'
         }`}
       >
@@ -278,7 +278,7 @@ export function BankrollViewToggle({mode, onChange}: BankrollViewToggleProps) {
         onClick={() => onChange('curve')}
         className={`rounded-[4px] px-2 py-[2px] text-[10px] font-bold leading-tight whitespace-nowrap cursor-pointer ${
           mode === 'curve'
-            ? 'bg-[#1a2436] text-[#eef2f7]'
+            ? 'bg-[#1a2436] text-[#f4f4f5]'
             : 'text-slate-500 hover:text-slate-200'
         }`}
       >
@@ -294,6 +294,8 @@ interface StakeStepLadderProps {
   onHoverIdxChange?: (idx: number | null) => void;
   /** Compact 5x2 grid for narrow modals vs wide 10x1 strip for top scoreboard */
   layout?: 'wide' | 'modal';
+  /** Slimmer single-row height for the relocated chart header strip */
+  compact?: boolean;
 }
 
 export function StakeStepLadder({
@@ -301,6 +303,7 @@ export function StakeStepLadder({
   hoverIdx = null,
   onHoverIdxChange,
   layout = 'wide',
+  compact = false,
 }: StakeStepLadderProps) {
   const isModal = layout === 'modal';
   const played = curve.steps.length;
@@ -315,6 +318,10 @@ export function StakeStepLadder({
     return m;
   }, [curve.steps]);
 
+  const remaining = Math.max(0, BANKROLL_SET_SIZE - played);
+  const progressPct = Math.round((played / BANKROLL_SET_SIZE) * 100);
+  const isComplete = played >= BANKROLL_SET_SIZE;
+
   const slotTitle = (st: StakeStepComputed | null, slotNum: number) => {
     if (!st) return `${slotNum}판 대기중`;
     const sideTxt = st.side === 'LONG' ? '롱' : st.side === 'SHORT' ? '숏' : '';
@@ -322,6 +329,126 @@ export function StakeStepLadder({
     const pctTxt = st.liquidated ? `청산 ${fmtPctSigned(st.pct, 1)}` : fmtPctSigned(st.pct, 2);
     return `${st.idx}판${sideTxt || symTxt ? ` (${sideTxt}${symTxt})` : ''} · ${pctTxt} · ${fmtWon(st.balBefore)} → ${fmtWon(st.balAfter)} (${fmtWonSigned(st.deltaWon)})`;
   };
+
+  if (compact) {
+    const barFillClass = isComplete ? 'bg-[#f5c451]' : 'bg-[#e4e4e7]';
+    const barHoverClass = isComplete ? 'bg-[#fae096]' : 'bg-[#ffffff]';
+    const accentTextClass = isComplete ? 'text-[#f5c451]' : 'text-[#e4e4e7]';
+
+    return (
+      <div
+        className="flex w-full items-end gap-2.5 sm:gap-3 tabular-nums"
+        onMouseLeave={() => onHoverIdxChange?.(null)}
+        aria-label={`세트 진행률 ${played}/${BANKROLL_SET_SIZE}판 (${progressPct}%)`}
+      >
+        {/* Left: Instant glance completion % */}
+        <div className="flex shrink-0 flex-col items-start justify-end leading-none pb-[1px]">
+          <span className={`font-mono-num text-[14px] sm:text-[15px] font-extrabold tracking-[-0.03em] ${accentTextClass}`}>
+            {progressPct}
+            <span className="text-[10px] font-bold opacity-80">%</span>
+          </span>
+        </div>
+
+        {/* Center: 10-step micro PnL labels floating above a single-color unified progress bar */}
+        <div className="min-w-0 flex-1 grid grid-cols-10 gap-[3px]">
+          {Array.from({length: BANKROLL_SET_SIZE}, (_, i) => {
+            const slotNum = i + 1;
+            const st = curve.steps[i] ?? null;
+            const isPlayed = st !== null;
+            const isCurrentNext = !isComplete && i === played;
+            const isLast = isPlayed && i === played - 1;
+            const isHov = isPlayed && hoverIdx === slotNum;
+            const isWin = isPlayed && !st.liquidated && st.pct >= 0;
+            const isLiq = isPlayed && st.liquidated;
+            const isHalfwayStart = i === 5;
+            const pctDigits = st ? (Math.abs(st.pct) >= 10 ? 0 : 1) : 1;
+
+            const topLabelColor = !isPlayed
+              ? isCurrentNext
+                ? 'text-[#e4e4e7]'
+                : slotNum === BANKROLL_SET_SIZE
+                  ? 'text-[#787882]'
+                  : 'text-[#555b66]'
+              : isLiq
+                ? 'text-[#ff526c]'
+                : isWin
+                  ? isHov || isLast
+                    ? 'text-[#6ee7c0]'
+                    : 'text-[#26d9a2]/90'
+                  : isHov || isLast
+                    ? 'text-[#ff94a4]'
+                    : 'text-[#ff6b81]/90';
+
+            return (
+              <div
+                key={`slot-${slotNum}`}
+                title={slotTitle(st, slotNum)}
+                onMouseEnter={() => onHoverIdxChange?.(isPlayed ? slotNum : null)}
+                className={`group flex min-w-0 flex-col items-center gap-[5px] py-0.5 -my-0.5 ${
+                  isHalfwayStart ? 'pl-[4px]' : ''
+                } ${isPlayed ? 'cursor-crosshair' : ''}`}
+              >
+                {/* Tiny micro per-round PnL % label (played) or quiet round index (remaining) */}
+                <span
+                  className={`block w-full truncate text-center font-mono-num text-[9.5px] sm:text-[10.5px] leading-none tracking-[-0.03em] transition-colors ${
+                    isHov || isLast ? 'font-extrabold' : isPlayed ? 'font-bold' : 'font-semibold'
+                  } ${topLabelColor}`}
+                >
+                  {isPlayed
+                    ? st.liquidated
+                      ? '청산'
+                      : fmtPctSigned(st.pct, pctDigits)
+                    : slotNum}
+                </span>
+
+                {/* Single-color unified track segment */}
+                <div className="relative flex w-full items-center">
+                  {isHalfwayStart && (
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute -left-[3.5px] top-[-3px] bottom-[-3px] w-[1px] bg-white/[0.16]"
+                    />
+                  )}
+                  <div
+                    className={`h-[10px] w-full transition-all duration-200 ${
+                      i === 0
+                        ? 'rounded-l-full rounded-r-[2.5px]'
+                        : i === BANKROLL_SET_SIZE - 1
+                          ? 'rounded-r-full rounded-l-[2.5px]'
+                          : 'rounded-[2.5px]'
+                    } ${
+                      isPlayed
+                        ? isHov
+                          ? `${barHoverClass} shadow-[0_0_8px_rgba(255,255,255,0.35)]`
+                          : isLast
+                            ? `${barFillClass} ring-1 ring-white/40`
+                            : `${barFillClass} opacity-90`
+                        : isCurrentNext
+                          ? 'bg-white/[0.10] ring-1 ring-inset ring-white/[0.38]'
+                          : 'bg-white/[0.07]'
+                    }`}
+                  />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Right: Clear finish / remaining counter */}
+        <div className="flex shrink-0 flex-col items-end justify-end leading-none pb-[1px] min-w-[52px]">
+          {isComplete ? (
+            <span className="font-mono-num text-[11px] sm:text-[11.5px] font-extrabold text-[#f5c451] whitespace-nowrap">
+              완주!
+            </span>
+          ) : (
+            <span className="font-mono-num text-[11px] sm:text-[11.5px] font-semibold text-[#8a8a93] whitespace-nowrap">
+              <strong className="font-extrabold text-[#f4f4f5]">{remaining}</strong>판 남음
+            </span>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -341,46 +468,42 @@ export function StakeStepLadder({
         const isWin = isPlayed && !st.liquidated && st.pct >= 0;
         const isLiq = isPlayed && st.liquidated;
 
-        // Magnitude-proportional soft wash (no center horizontal line cutting across minus signs)
+        // Soft Google Material 3 tonal fills scaled subtly by magnitude
         const washAlpha = isPlayed
-          ? Math.max(0.1, Math.min(0.28, (Math.abs(st.pct) / maxAbsPct) * 0.28))
+          ? Math.max(0.14, Math.min(0.32, (Math.abs(st.pct) / maxAbsPct) * 0.32))
           : 0;
 
         const cardBg = !isPlayed
           ? undefined
           : isWin
             ? {
-                background: `linear-gradient(180deg, rgba(0, 230, 138, ${washAlpha.toFixed(2)}) 0%, rgba(4, 34, 22, 0.94) 100%)`,
+                backgroundColor: `rgba(0, 192, 135, ${washAlpha.toFixed(2)})`,
               }
             : isLiq
               ? {
-                  background: `linear-gradient(180deg, rgba(255, 36, 66, 0.34) 0%, rgba(48, 6, 14, 0.96) 100%)`,
+                  backgroundColor: 'rgba(246, 70, 93, 0.30)',
                 }
               : {
-                  background: `linear-gradient(180deg, rgba(255, 56, 85, ${washAlpha.toFixed(2)}) 0%, rgba(38, 8, 14, 0.94) 100%)`,
+                  backgroundColor: `rgba(246, 70, 93, ${Math.min(0.26, washAlpha).toFixed(2)})`,
                 };
 
         const cardBorder = !isPlayed
-          ? 'border-white/[0.08] bg-[#070a10]/85'
+          ? 'bg-[#0f0f12]'
           : isHov || isLast
             ? isWin
-              ? 'border-[#00e68a]/95'
+              ? 'ring-1 ring-[#26d9a2]/80'
               : isLiq
-                ? 'border-[#ff2442]'
-                : 'border-[#ff3855]/95'
-            : isWin
-              ? 'border-[#00e68a]/50'
-              : isLiq
-                ? 'border-[#ff2442]/85'
-                : 'border-[#ff3855]/50';
+                ? 'ring-1 ring-[#ff526c]'
+                : 'ring-1 ring-[#ff6b81]/80'
+            : '';
 
         const valColor = !isPlayed
-          ? 'text-slate-500'
+          ? 'text-[#5f6368]'
           : isWin
-            ? 'text-[#4fffb0]'
+            ? 'text-[#6ee7c0]'
             : isLiq
-              ? 'text-[#ff5972]'
-              : 'text-[#ff7589]';
+              ? 'text-[#ffd0cc]'
+              : 'text-[#ff94a4]';
 
         const pctDigits = st ? (Math.abs(st.pct) >= 100 ? 0 : Math.abs(st.pct) >= 10 ? 1 : 2) : 1;
 
@@ -390,32 +513,28 @@ export function StakeStepLadder({
             title={slotTitle(st, slotNum)}
             style={cardBg}
             onMouseEnter={() => onHoverIdxChange?.(isPlayed ? slotNum : null)}
-            className={`relative flex items-center justify-center overflow-hidden rounded-[7px] border transition-colors ${
-              isModal ? 'h-[48px] px-1' : 'h-[48px] px-1'
+            className={`relative flex items-center justify-center overflow-hidden rounded-[12px] transition-colors ${
+              compact ? 'h-[34px] px-1' : isModal ? 'h-[48px] px-1' : 'h-[48px] px-1'
             } ${cardBorder} ${isPlayed ? 'cursor-crosshair' : ''}`}
           >
             {/* Quiet corner slot index */}
             <span
-              className={`pointer-events-none absolute left-1.5 top-1 z-10 font-mono-num text-[9px] font-bold leading-none ${
+              className={`pointer-events-none absolute ${compact ? 'left-1.5 top-1 text-[8px]' : 'left-1.5 top-1 text-[9px]'} z-10 font-mono-num font-semibold leading-none ${
                 isLast
                   ? isWin
-                    ? 'text-[#9effd3]'
-                    : 'text-[#ffadb9]'
+                    ? 'text-[#99f2d5]'
+                    : 'text-[#fce8e6]'
                   : isPlayed
-                    ? 'text-slate-300/80'
-                    : 'text-slate-600'
+                    ? 'text-[#e4e4e7]/65'
+                    : 'text-[#5f6368]'
               }`}
             >
               {slotNum}
             </span>
 
-            {/* Single BIG crisp percentage — zero midline overlap */}
+            {/* Single crisp percentage */}
             <div
-              className={`relative z-10 pt-1.5 font-mono-num font-extrabold leading-none tracking-[-0.03em] truncate ${
-                isModal
-                  ? 'text-[13.5px]'
-                  : 'text-[14px] sm:text-[15.5px] xl:text-[17px]'
-              } ${valColor}`}
+              className={`relative z-10 ${compact ? 'pt-1 text-[11px] sm:text-[12px]' : isModal ? 'pt-1.5 text-[13.5px]' : 'pt-1.5 text-[14px] sm:text-[15.5px] xl:text-[17px]'} font-mono-num font-bold leading-none tracking-[-0.025em] truncate ${valColor}`}
             >
               {isPlayed
                 ? st.liquidated
@@ -512,7 +631,7 @@ export function StakeGrowthChart({
   return (
     <div
       ref={hostRef}
-      className="relative w-full select-none rounded-[7px] border border-white/[0.06] bg-[#070a10]/85"
+      className="relative w-full select-none rounded-[7px] border border-white/[0.06] bg-[#060607]/85"
       style={{height: vbH}}
     >
       <svg
@@ -524,12 +643,12 @@ export function StakeGrowthChart({
       >
         <defs>
           <linearGradient id={`up-${gradId}`} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#00e68a" stopOpacity="0.98" />
+            <stop offset="0%" stopColor="#00c087" stopOpacity="0.98" />
             <stop offset="100%" stopColor="#00a862" stopOpacity="0.46" />
           </linearGradient>
           <linearGradient id={`dn-${gradId}`} x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor="#c41630" stopOpacity="0.48" />
-            <stop offset="100%" stopColor="#ff3855" stopOpacity="0.98" />
+            <stop offset="100%" stopColor="#f6465d" stopOpacity="0.98" />
           </linearGradient>
         </defs>
 
@@ -605,7 +724,7 @@ export function StakeGrowthChart({
                   x={cx}
                   y={isWin ? Math.max(9.5, topY - 3.5) : Math.min(vbH - 14.5, barTop + h + 9)}
                   textAnchor="middle"
-                  fill={isWin ? '#4fffb0' : '#ff7589'}
+                  fill={isWin ? '#26d9a2' : '#ff6b81'}
                   fontSize="9"
                   fontFamily="JetBrains Mono, ui-monospace, monospace"
                   fontWeight={isHov || isLast ? '800' : '700'}
@@ -625,7 +744,7 @@ export function StakeGrowthChart({
             x={padL + plotW + 7}
             y={Math.min(vbH - 15, Math.max(12, toY(activeStep.pct) + 3.5))}
             textAnchor="start"
-            fill={!activeStep.liquidated && activeStep.pct >= 0 ? '#4fffb0' : '#ff7589'}
+            fill={!activeStep.liquidated && activeStep.pct >= 0 ? '#26d9a2' : '#ff6b81'}
             fontSize="10.5"
             fontFamily="JetBrains Mono, ui-monospace, monospace"
             fontWeight="700"
@@ -654,8 +773,8 @@ export function StakeGrowthChart({
                   ? '#f8fafc'
                   : has
                     ? won
-                      ? '#4fffb0'
-                      : '#ff7589'
+                      ? '#26d9a2'
+                      : '#ff6b81'
                     : '#64748b'
               }
               fontSize="9"
@@ -699,6 +818,24 @@ export function StakeGrowthChart({
   );
 }
 
+export interface SetBoardContextValue {
+  curve: StakeCurveResult;
+  setLabel?: string;
+  displaySetPeriod: string;
+  setTrades: number;
+  setWins: number;
+  setLosses: number;
+  setWr: number | null;
+  ruleSlot?: ReactNode;
+  actionSlot?: ReactNode;
+}
+
+const SetBoardContext = createContext<SetBoardContextValue | null>(null);
+
+export function useSetBoardContext(): SetBoardContextValue | null {
+  return useContext(SetBoardContext);
+}
+
 interface BankrollStripProps {
   /** Direct per-trade steps (pct / liquidated / side / symbol) for current 10-trade set */
   steps?: StakeStepInput[];
@@ -722,6 +859,8 @@ interface BankrollStripProps {
   ruleSlot?: ReactNode;
   /** Optional right-side progress/action buttons placed above the 10-round cards */
   actionSlot?: ReactNode;
+  /** Optional replacement content for Row 2 (e.g. InlinePopupDock inside top scoreboard) */
+  bottomSlot?: ReactNode;
 }
 
 export function BankrollStrip({
@@ -735,6 +874,7 @@ export function BankrollStrip({
   centerBadge,
   ruleSlot,
   actionSlot,
+  bottomSlot,
 }: BankrollStripProps) {
   const modeKey: BankrollModeKey = normalizeBankrollMode(mode);
   const modeLabel =
@@ -934,12 +1074,12 @@ export function BankrollStrip({
 
   const setColor =
     curve.steps.length === 0
-      ? 'text-[#eef2f7]'
+      ? 'text-[#f4f4f5]'
       : curve.deltaWon > 0
-        ? 'text-[#4fffb0]'
+        ? 'text-[#26d9a2]'
         : curve.deltaWon < 0
-          ? 'text-[#ff7589]'
-          : 'text-[#eef2f7]';
+          ? 'text-[#ff6b81]'
+          : 'text-[#f4f4f5]';
 
   const cumDeltaWon = displayCumBal - INITIAL_BANKROLL;
   const cumDeltaPct = (displayCumBal / INITIAL_BANKROLL - 1) * 100;
@@ -947,9 +1087,9 @@ export function BankrollStrip({
     displayCumBal === 0
       ? 'text-[#ff2442]'
       : cumDeltaWon > 0
-        ? 'text-[#4fffb0]'
+        ? 'text-[#26d9a2]'
         : cumDeltaWon < 0
-          ? 'text-[#ff7589]'
+          ? 'text-[#ff6b81]'
           : 'text-[#f8fafc]';
 
   const comp = filteredCum.comparison;
@@ -1016,84 +1156,96 @@ export function BankrollStrip({
 
   const setCardEl = (
     <div
-      className="flex min-h-[82px] sm:min-h-[86px] flex-col justify-center gap-2 rounded-2xl border-2 border-sky-400/75 bg-gradient-to-br from-sky-500/[0.18] via-cyan-500/[0.10] to-[#06131c] px-3.5 py-2 xl:flex-row xl:items-stretch xl:gap-3"
+      className={`flex min-h-[70px] sm:min-h-[74px] flex-col justify-center gap-1.5 rounded-[22px] bg-[#0f0f12] px-4 py-2 transition-colors xl:flex-row xl:items-stretch xl:gap-4 ${
+        setFlash ? 'ring-1 ring-[#e4e4e7]/60' : 'ring-1 ring-white/[0.08]'
+      }`}
       title="매 10판 세트(또는 청산 시) 100만원으로 초기화됩니다."
     >
       {/* Left: 세트 판돈 balance */}
-      <div className="flex min-w-0 flex-1 flex-col justify-between gap-1">
+      <div className="flex min-w-0 flex-1 flex-col justify-between gap-0.5">
         <div className="flex items-center justify-between gap-2 text-[11px] leading-none">
-          <span className="font-extrabold text-sky-200 whitespace-nowrap">
+          <span className="font-semibold text-[#e4e4e7] whitespace-nowrap">
             {setLabel ? `${setLabel} 판돈` : '세트 판돈'}
           </span>
-          <span className="font-mono-num text-[10px] text-sky-200/70 whitespace-nowrap">
+          <span
+            className={`font-mono-num text-[10.5px] font-medium whitespace-nowrap ${
+              setTrades === 0
+                ? 'text-[#8a8a93]'
+                : curve.deltaWon > 0
+                  ? 'text-[#26d9a2]'
+                  : curve.deltaWon < 0
+                    ? 'text-[#ff6b81]'
+                    : 'text-[#8a8a93]'
+            }`}
+          >
             {setTrades === 0 ? '100만 출발' : fmtWonCompactSigned(curve.deltaWon)}
           </span>
         </div>
 
-        <div className="font-mono-num text-[24px] sm:text-[26px] xl:text-[28px] font-black leading-none tracking-[-0.03em] text-sky-100 whitespace-nowrap">
+        <div className="font-mono-num text-[24px] sm:text-[26px] xl:text-[28px] font-bold leading-none tracking-[-0.03em] text-[#f4f4f5] whitespace-nowrap">
           {fmtWon(curve.currentBal)}
         </div>
 
-        <div className="flex items-center justify-between gap-1 font-mono-num text-[10px] text-sky-200/70 leading-none">
+        <div className="flex items-center justify-between gap-1 font-mono-num text-[10px] text-[#8a8a93] leading-none">
           <span className="whitespace-nowrap">
             {setTrades === 0
               ? '10판 완료 시 초기화'
               : `${setTrades}/${BANKROLL_SET_SIZE}판 진행`}
           </span>
           {curve.peakBal > INITIAL_BANKROLL && (
-            <span className="text-sky-200 whitespace-nowrap">
+            <span className="text-[#b4b4bc] whitespace-nowrap">
               최고 {fmtWonCompact(curve.peakBal)}
             </span>
           )}
         </div>
       </div>
 
-      {/* Right: 세트 기간(크게) + 수익률 · 승률 · 전적 */}
-      <div className="flex shrink-0 flex-col justify-between gap-1.5 border-t border-sky-400/25 pt-1.5 xl:w-[224px] xl:border-l xl:border-t-0 xl:pl-3 xl:pt-0">
+      {/* Right: 세트 기간 + 수익률 · 승률 · 전적 */}
+      <div className="flex shrink-0 flex-col justify-between gap-1 border-t border-white/[0.06] pt-1.5 xl:w-[216px] xl:border-l xl:border-t-0 xl:pl-4 xl:pt-0">
         <div className="flex items-baseline justify-between gap-2">
-          <span className="text-[10px] font-bold text-sky-300/85 whitespace-nowrap">기간</span>
+          <span className="text-[10.5px] font-medium text-[#8a8a93] whitespace-nowrap">기간</span>
           <span
-            className="font-mono-num text-[16px] sm:text-[18px] font-black leading-none tracking-[-0.02em] text-sky-50 whitespace-nowrap"
+            className="font-mono-num text-[15px] sm:text-[16px] font-semibold leading-none tracking-[-0.02em] text-[#e4e4e7] whitespace-nowrap"
             title="현재 세트 진행 기간"
           >
             {displaySetPeriod}
           </span>
         </div>
 
-        <div className="grid grid-cols-3 gap-1 border-t border-sky-400/20 pt-1.5 font-mono-num leading-tight">
+        <div className="grid grid-cols-3 gap-1.5 border-t border-white/[0.06] pt-1 font-mono-num leading-tight">
           <div className="flex flex-col items-start">
-            <span className="text-[9.5px] font-semibold text-sky-300/70 font-sans">수익률</span>
+            <span className="text-[9.5px] font-medium text-[#787882] font-sans">수익률</span>
             <span
-              className={`text-[12px] font-extrabold whitespace-nowrap ${
+              className={`text-[11.5px] font-bold whitespace-nowrap ${
                 setTrades === 0
-                  ? 'text-sky-200/55'
+                  ? 'text-[#787882]'
                   : curve.deltaWon > 0
-                    ? 'text-[#4fffb0]'
+                    ? 'text-[#26d9a2]'
                     : curve.deltaWon < 0
-                      ? 'text-[#ff7589]'
-                      : 'text-sky-100'
+                      ? 'text-[#ff6b81]'
+                      : 'text-[#e4e4e7]'
               }`}
             >
               {setTrades === 0 ? '-' : fmtPctSigned(curve.deltaPct, 1)}
             </span>
           </div>
           <div className="flex flex-col items-start">
-            <span className="text-[9.5px] font-semibold text-sky-300/70 font-sans">승률</span>
+            <span className="text-[9.5px] font-medium text-[#787882] font-sans">승률</span>
             <span
-              className={`text-[12px] font-extrabold whitespace-nowrap ${
+              className={`text-[11.5px] font-bold whitespace-nowrap ${
                 setWr == null
-                  ? 'text-sky-200/55'
+                  ? 'text-[#787882]'
                   : setWr >= 50
-                    ? 'text-[#4fffb0]'
-                    : 'text-[#ff7589]'
+                    ? 'text-[#26d9a2]'
+                    : 'text-[#ff6b81]'
               }`}
             >
               {setWr == null ? '-' : `${setWr.toFixed(1)}%`}
             </span>
           </div>
           <div className="flex flex-col items-end">
-            <span className="text-[9.5px] font-semibold text-sky-300/70 font-sans">전적</span>
-            <span className="text-[11.5px] font-extrabold text-sky-100 whitespace-nowrap">
+            <span className="text-[9.5px] font-medium text-[#787882] font-sans">전적</span>
+            <span className="text-[11.5px] font-semibold text-[#e4e4e7] whitespace-nowrap">
               {setWins}승 {setLosses}패
             </span>
           </div>
@@ -1105,17 +1257,19 @@ export function BankrollStrip({
   const cumCardEl = (
     <div
       ref={cumBoxRef}
-      className={`relative flex min-h-[82px] sm:min-h-[86px] flex-col justify-center gap-2 rounded-2xl border-2 px-3.5 py-2 transition-colors xl:flex-row xl:items-stretch xl:gap-3 ${
+      className={`relative flex min-h-[70px] sm:min-h-[74px] flex-col justify-center gap-1.5 rounded-[22px] bg-[#0f0f12] px-4 py-2 transition-colors xl:flex-row xl:items-stretch xl:gap-4 ${
         filterOpen
-          ? 'border-amber-300 bg-amber-500/[0.18]'
-          : 'border-amber-400/75 bg-gradient-to-br from-amber-500/[0.18] via-orange-500/[0.10] to-[#1a1306] hover:border-amber-300'
+          ? 'bg-[#1a1a1e] ring-1 ring-[#f5c451]/55'
+          : cumFlash
+            ? 'ring-1 ring-[#f5c451]/60'
+            : 'ring-1 ring-white/[0.08] hover:bg-[#161619]'
       }`}
     >
       {/* Left: 누적 판돈 balance */}
-      <div className="flex min-w-0 flex-1 flex-col justify-between gap-1">
+      <div className="flex min-w-0 flex-1 flex-col justify-between gap-0.5">
         <div className="flex w-full items-center justify-between gap-1.5 text-[11px] leading-none">
           <div className="flex items-center gap-1.5 min-w-0">
-            <span className="font-extrabold text-amber-200 whitespace-nowrap">
+            <span className="font-semibold text-[#f5c451] whitespace-nowrap">
               {modeLabel} 누적 판돈
             </span>
             <button
@@ -1127,10 +1281,10 @@ export function BankrollStrip({
               aria-expanded={filterOpen}
               aria-label="누적 판돈 기간 및 개수 설정"
               title={`${modeLabel} 모드 전용 누적 판돈 · 시작 날짜 / 최근 N판 설정`}
-              className={`inline-flex items-center gap-0.5 rounded border px-1.5 py-[1.5px] text-[9.5px] font-bold whitespace-nowrap cursor-pointer transition-colors ${
+              className={`inline-flex items-center gap-1 rounded-full px-2 py-[2px] text-[10px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
                 isFilteredMode || filterOpen
-                  ? 'border-amber-300/70 bg-amber-400/20 text-amber-100'
-                  : 'border-amber-400/35 bg-black/25 text-amber-200/90 hover:border-amber-300 hover:text-white'
+                  ? 'bg-[#261f0c] text-[#f5c451]'
+                  : 'bg-[#1a1a1e] text-[#b4b4bc] hover:bg-[#26262b] hover:text-[#f4f4f5]'
               }`}
             >
               {cumFilter.mode === 'date' ? (
@@ -1142,15 +1296,15 @@ export function BankrollStrip({
             </button>
           </div>
           <span
-            className={`text-[9.5px] whitespace-nowrap shrink-0 ${
+            className={`text-[10px] whitespace-nowrap shrink-0 ${
               resetNotice
-                ? 'font-bold text-emerald-300'
+                ? 'font-semibold text-[#26d9a2]'
                 : hintNotice
-                  ? 'font-bold text-amber-100'
-                  : 'text-amber-200/65'
+                  ? 'font-semibold text-[#f5c451]'
+                  : 'text-[#787882]'
             }`}
           >
-            {resetNotice ? '초기화됨' : hintNotice ? '더블클릭!' : '초기화'}
+            {resetNotice ? '초기화됨' : hintNotice ? '더블클릭!' : '더블클릭 초기화'}
           </span>
         </div>
 
@@ -1164,29 +1318,39 @@ export function BankrollStrip({
               : `${modeLabel} 전용 누적 판돈: 더블클릭 시 ${modeLabel} 누적 판돈만 100만원으로 초기화됩니다.`
           }
           aria-label={`${modeLabel} 누적 판돈 ${fmtWon(displayCumBal)}`}
-          className="flex w-full cursor-pointer select-none flex-col items-stretch gap-1 text-left focus:outline-none"
+          className="flex w-full cursor-pointer select-none flex-col items-stretch gap-0.5 text-left focus:outline-none"
         >
           <span
-            className={`font-mono-num text-[24px] sm:text-[26px] xl:text-[28px] font-black leading-none tracking-[-0.03em] whitespace-nowrap ${
-              displayCumBal === 0 ? 'text-rose-400' : 'text-amber-100'
+            className={`font-mono-num text-[24px] sm:text-[26px] xl:text-[28px] font-bold leading-none tracking-[-0.03em] whitespace-nowrap ${
+              displayCumBal === 0 ? 'text-[#ff6b81]' : 'text-[#f4f4f5]'
             }`}
           >
             {fmtWon(displayCumBal)}
           </span>
-          <div className="flex w-full items-center justify-between gap-1 font-mono-num text-[10px] text-amber-100/70 leading-none">
-            <span className="whitespace-nowrap">
+          <div className="flex w-full items-center justify-between gap-1 font-mono-num text-[10px] text-[#8a8a93] leading-none">
+            <span
+              className={`whitespace-nowrap ${
+                displayCumTrades === 0
+                  ? 'text-[#8a8a93]'
+                  : cumDeltaWon > 0
+                    ? 'text-[#26d9a2]'
+                    : cumDeltaWon < 0
+                      ? 'text-[#ff6b81]'
+                      : 'text-[#8a8a93]'
+              }`}
+            >
               {displayCumTrades === 0
                 ? `${modeLabel} 기록 대기중`
                 : fmtWonCompactSigned(cumDeltaWon)}
             </span>
             {isFilteredMode && comp ? (
               <span
-                className={`inline-flex items-center gap-0.5 whitespace-nowrap font-bold ${
+                className={`inline-flex items-center gap-0.5 whitespace-nowrap font-semibold ${
                   comp.winRateDiff > 0.05
-                    ? 'text-[#4fffb0]'
+                    ? 'text-[#26d9a2]'
                     : comp.winRateDiff < -0.05
-                      ? 'text-[#ff7589]'
-                      : 'text-amber-200/70'
+                      ? 'text-[#ff6b81]'
+                      : 'text-[#8a8a93]'
                 }`}
               >
                 {comp.winRateDiff > 0.05 ? (
@@ -1198,7 +1362,7 @@ export function BankrollStrip({
                 {comp.winRateDiff.toFixed(1)}%p
               </span>
             ) : displayCumPeak > INITIAL_BANKROLL ? (
-              <span className="text-amber-200 whitespace-nowrap">
+              <span className="text-[#b4b4bc] whitespace-nowrap">
                 최고 {fmtWonCompact(displayCumPeak)}
               </span>
             ) : null}
@@ -1206,52 +1370,52 @@ export function BankrollStrip({
         </button>
       </div>
 
-      {/* Right: 누적 기간(크게) + 수익률 · 승률 · 전적 */}
-      <div className="flex shrink-0 flex-col justify-between gap-1.5 border-t border-amber-400/25 pt-1.5 xl:w-[224px] xl:border-l xl:border-t-0 xl:pl-3 xl:pt-0">
+      {/* Right: 누적 기간 + 수익률 · 승률 · 전적 */}
+      <div className="flex shrink-0 flex-col justify-between gap-1 border-t border-white/[0.06] pt-1.5 xl:w-[216px] xl:border-l xl:border-t-0 xl:pl-4 xl:pt-0">
         <div className="flex items-baseline justify-between gap-2">
-          <span className="text-[10px] font-bold text-amber-300/85 whitespace-nowrap">기간</span>
+          <span className="text-[10.5px] font-medium text-[#8a8a93] whitespace-nowrap">기간</span>
           <span
-            className="font-mono-num text-[16px] sm:text-[18px] font-black leading-none tracking-[-0.02em] text-amber-50 whitespace-nowrap"
+            className="font-mono-num text-[15px] sm:text-[16px] font-semibold leading-none tracking-[-0.02em] text-[#e4e4e7] whitespace-nowrap"
             title={`${modeLabel} 누적 차트 기간 (관망 + 보유 합산)${earliestDateStr ? ` · 최초 기록 ${earliestDateStr}~` : ''}`}
           >
             {displayCumPeriod}
           </span>
         </div>
 
-        <div className="grid grid-cols-3 gap-1 border-t border-amber-400/20 pt-1.5 font-mono-num leading-tight">
+        <div className="grid grid-cols-3 gap-1.5 border-t border-white/[0.06] pt-1 font-mono-num leading-tight">
           <div className="flex flex-col items-start">
-            <span className="text-[9.5px] font-semibold text-amber-300/70 font-sans">수익률</span>
+            <span className="text-[9.5px] font-medium text-[#787882] font-sans">수익률</span>
             <span
-              className={`text-[12px] font-extrabold whitespace-nowrap ${
+              className={`text-[11.5px] font-bold whitespace-nowrap ${
                 displayCumTrades === 0
-                  ? 'text-amber-200/55'
+                  ? 'text-[#787882]'
                   : cumDeltaWon > 0
-                    ? 'text-[#4fffb0]'
+                    ? 'text-[#26d9a2]'
                     : cumDeltaWon < 0
-                      ? 'text-[#ff7589]'
-                      : 'text-amber-100'
+                      ? 'text-[#ff6b81]'
+                      : 'text-[#e4e4e7]'
               }`}
             >
               {displayCumTrades === 0 ? '-' : fmtPctSigned(cumDeltaPct, 1)}
             </span>
           </div>
           <div className="flex flex-col items-start">
-            <span className="text-[9.5px] font-semibold text-amber-300/70 font-sans">승률</span>
+            <span className="text-[9.5px] font-medium text-[#787882] font-sans">승률</span>
             <span
-              className={`text-[12px] font-extrabold whitespace-nowrap ${
+              className={`text-[11.5px] font-bold whitespace-nowrap ${
                 cumWr == null
-                  ? 'text-amber-200/55'
+                  ? 'text-[#787882]'
                   : cumWr >= 50
-                    ? 'text-[#4fffb0]'
-                    : 'text-[#ff7589]'
+                    ? 'text-[#26d9a2]'
+                    : 'text-[#ff6b81]'
               }`}
             >
               {cumWr == null ? '-' : `${cumWr.toFixed(1)}%`}
             </span>
           </div>
           <div className="flex flex-col items-end">
-            <span className="text-[9.5px] font-semibold text-amber-300/70 font-sans">전적</span>
-            <span className="text-[11.5px] font-extrabold text-amber-100 whitespace-nowrap">
+            <span className="text-[9.5px] font-medium text-[#787882] font-sans">전적</span>
+            <span className="text-[11.5px] font-semibold text-[#e4e4e7] whitespace-nowrap">
               {displayCumWins}승 {displayCumLosses}패
             </span>
           </div>
@@ -1263,10 +1427,10 @@ export function BankrollStrip({
         <div
           role="dialog"
           aria-label="누적 판돈 기간 및 개수 설정"
-          className="absolute right-0 top-[calc(100%+8px)] z-[120] w-[308px] sm:w-[332px] rounded-xl border border-white/15 bg-[#0b1019]/98 p-3.5 text-slate-100 shadow-[0_18px_50px_rgba(0,0,0,0.68)] backdrop-blur-md"
+          className="absolute right-0 top-[calc(100%+8px)] z-[120] w-[308px] sm:w-[332px] rounded-[24px] bg-[#0f0f12] p-4 text-[#e4e4e7] shadow-[0_18px_48px_rgba(0,0,0,0.68)] ring-1 ring-white/[0.08]"
         >
-            <div className="mb-2.5 flex items-center justify-between gap-2">
-              <div className="text-[12px] font-extrabold tracking-tight text-[#facc15]">
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <div className="text-[13px] font-semibold tracking-tight text-[#f5c451]">
                 누적 판돈 기준 설정
               </div>
               <button
@@ -1280,7 +1444,7 @@ export function BankrollStrip({
             </div>
 
             {/* Mode tabs */}
-            <div className="mb-2.5 grid grid-cols-3 gap-1 rounded-lg border border-white/[0.08] bg-[#06090f] p-1">
+            <div className="mb-2.5 grid grid-cols-3 gap-1 rounded-lg border border-white/[0.08] bg-[#060607] p-1">
               {(
                 [
                   ['manual', '전체(수동)'],
@@ -1333,7 +1497,7 @@ export function BankrollStrip({
                   <button
                     type="button"
                     onClick={() => setCumFilter({mode: 'recent', recentCount: 100})}
-                    className="font-bold text-[#4fffb0] hover:underline cursor-pointer"
+                    className="font-bold text-[#26d9a2] hover:underline cursor-pointer"
                   >
                     최근 100판 비교하기 →
                   </button>
@@ -1361,7 +1525,7 @@ export function BankrollStrip({
                         setCumFilter({mode: 'date', startDate: e.target.value});
                       }
                     }}
-                    className="w-full rounded-md border border-white/15 bg-[#06090f] px-2.5 py-1.5 font-mono-num text-[12px] font-semibold text-slate-100 focus:border-[#facc15]/60 focus:outline-none"
+                    className="w-full rounded-md border border-white/15 bg-[#060607] px-2.5 py-1.5 font-mono-num text-[12px] font-semibold text-slate-100 focus:border-[#facc15]/60 focus:outline-none"
                   />
                 </div>
                 <div className="grid grid-cols-4 gap-1">
@@ -1426,7 +1590,7 @@ export function BankrollStrip({
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') applyCustomCount();
                     }}
-                    className="min-w-0 flex-1 rounded-md border border-white/15 bg-[#06090f] px-2 py-1 font-mono-num text-[12px] font-bold text-slate-100 focus:border-[#facc15]/60 focus:outline-none"
+                    className="min-w-0 flex-1 rounded-md border border-white/15 bg-[#060607] px-2 py-1 font-mono-num text-[12px] font-bold text-slate-100 focus:border-[#facc15]/60 focus:outline-none"
                   />
                   <button
                     type="button"
@@ -1450,8 +1614,8 @@ export function BankrollStrip({
                         filteredCum.trades === 0
                           ? 'text-slate-500'
                           : filteredCum.deltaWon >= 0
-                            ? 'text-[#4fffb0]'
-                            : 'text-[#ff7589]'
+                            ? 'text-[#26d9a2]'
+                            : 'text-[#ff6b81]'
                       }`}
                     >
                       {filteredCum.trades === 0
@@ -1466,8 +1630,8 @@ export function BankrollStrip({
                         filteredCum.trades === 0
                           ? 'text-slate-500'
                           : filteredCum.winRate >= 50
-                            ? 'text-[#4fffb0]'
-                            : 'text-[#ff7589]'
+                            ? 'text-[#26d9a2]'
+                            : 'text-[#ff6b81]'
                       }`}
                     >
                       {filteredCum.trades === 0
@@ -1482,8 +1646,8 @@ export function BankrollStrip({
                         filteredCum.trades === 0
                           ? 'text-slate-500'
                           : filteredCum.avgPct >= 0
-                            ? 'text-[#4fffb0]'
-                            : 'text-[#ff7589]'
+                            ? 'text-[#26d9a2]'
+                            : 'text-[#ff6b81]'
                       }`}
                     >
                       {filteredCum.trades === 0
@@ -1505,9 +1669,9 @@ export function BankrollStrip({
                       <span
                         className={`font-bold ${
                           comp.winRateDiff > 0.05 && comp.avgPctDiff >= 0
-                            ? 'text-[#4fffb0]'
+                            ? 'text-[#26d9a2]'
                             : comp.winRateDiff < -0.05 && comp.avgPctDiff <= 0
-                              ? 'text-[#ff7589]'
+                              ? 'text-[#ff6b81]'
                               : 'text-slate-400'
                         }`}
                       >
@@ -1526,9 +1690,9 @@ export function BankrollStrip({
                           <span
                             className={`font-bold ${
                               comp.winRateDiff > 0
-                                ? 'text-[#4fffb0]'
+                                ? 'text-[#26d9a2]'
                                 : comp.winRateDiff < 0
-                                  ? 'text-[#ff7589]'
+                                  ? 'text-[#ff6b81]'
                                   : 'text-slate-400'
                             }`}
                           >
@@ -1545,9 +1709,9 @@ export function BankrollStrip({
                           <span
                             className={`font-bold ${
                               comp.avgPctDiff > 0
-                                ? 'text-[#4fffb0]'
+                                ? 'text-[#26d9a2]'
                                 : comp.avgPctDiff < 0
-                                  ? 'text-[#ff7589]'
+                                  ? 'text-[#ff6b81]'
                                   : 'text-slate-400'
                             }`}
                           >
@@ -1558,13 +1722,13 @@ export function BankrollStrip({
                       <div className="flex items-center justify-between">
                         <span className="text-slate-400 font-sans">구간 복리</span>
                         <span className="text-slate-200">
-                          <span className={comp.prevCumPct >= 0 ? 'text-[#4fffb0]' : 'text-[#ff7589]'}>
+                          <span className={comp.prevCumPct >= 0 ? 'text-[#26d9a2]' : 'text-[#ff6b81]'}>
                             {fmtPctSigned(comp.prevCumPct, 1)}
                           </span>{' '}
                           →{' '}
                           <span
                             className={`font-bold ${
-                              comp.curCumPct >= 0 ? 'text-[#4fffb0]' : 'text-[#ff7589]'
+                              comp.curCumPct >= 0 ? 'text-[#26d9a2]' : 'text-[#ff6b81]'
                             }`}
                           >
                             {fmtPctSigned(comp.curCumPct, 1)}
@@ -1597,80 +1761,214 @@ export function BankrollStrip({
     </div>
   );
 
+  const setBoardCtxValue = useMemo<SetBoardContextValue>(
+    () => ({
+      curve,
+      setLabel,
+      displaySetPeriod,
+      setTrades,
+      setWins,
+      setLosses,
+      setWr,
+      ruleSlot,
+      actionSlot,
+    }),
+    [curve, setLabel, displaySetPeriod, setTrades, setWins, setLosses, setWr, ruleSlot, actionSlot],
+  );
+
   return (
-    <div className="flex flex-col gap-2 tabular-nums" aria-label="전광판 판돈 및 10판 수익률">
-      {/* Row 1: Symmetrical Hero Trio — BIG 세트 판돈+기간·전적 | BIG Center Leverage | BIG 누적 판돈+기간·전적 */}
-      <div className="grid grid-cols-1 gap-2.5 lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] lg:items-stretch">
-        {setCardEl}
-        {centerBadge && (
-          <div className="flex items-center justify-center">
-            {centerBadge}
-          </div>
-        )}
-        {cumCardEl}
-      </div>
+    <div className="flex flex-col gap-2.5 tabular-nums" aria-label="전광판 판돈 및 10판 수익률">
+      {/* Row 1: When InlinePopupDock is active, show 2-column Hero Bar: [Leverage Badge left] | [Cumulative Bankroll expanding right] */}
+      {bottomSlot != null ? (
+        <div className="grid grid-cols-1 gap-2.5 lg:grid-cols-[auto_minmax(0,1fr)] lg:items-stretch">
+          {centerBadge && (
+            <div className="flex items-stretch justify-center">
+              {centerBadge}
+            </div>
+          )}
+          {cumCardEl}
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 gap-2.5 lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] lg:items-stretch">
+          {setCardEl}
+          {centerBadge && (
+            <div className="flex items-stretch justify-center">
+              {centerBadge}
+            </div>
+          )}
+          {cumCardEl}
+        </div>
+      )}
 
-      {/* Row 2: Full-width 10-Trade Return Cards & Action Strip */}
-      <div className={`flex flex-col gap-1.5 border-t pt-2 ${dividerBorder}`}>
-        <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px] leading-none">
-          <div className="min-w-0 flex-1 truncate text-slate-300">
-            {activeDetail ? (
-              <>
-                <span className="font-mono-num font-bold text-slate-100">
-                  {activeDetail.idx}판
-                </span>
-                <span aria-hidden="true" className="mx-1.5 text-slate-600">
-                  ·
-                </span>
-                <span
-                  className={
-                    !activeDetail.liquidated && activeDetail.pct >= 0
-                      ? 'font-mono-num font-bold text-[#4fffb0]'
-                      : activeDetail.liquidated
-                        ? 'font-mono-num font-bold text-[#ff2442]'
-                        : 'font-mono-num font-bold text-[#ff7589]'
-                  }
-                >
-                  {activeDetail.liquidated
-                    ? `청산 ${fmtPctSigned(activeDetail.pct, 1)}`
-                    : fmtPctSigned(activeDetail.pct, 1)}
-                </span>
-                <span aria-hidden="true" className="mx-1.5 text-slate-600">
-                  ·
-                </span>
-                <span className="font-mono-num text-slate-300">
-                  {fmtWon(activeDetail.balBefore)} → {fmtWon(activeDetail.balAfter)}
-                </span>{' '}
-                <span
-                  className={`font-mono-num font-bold ${
-                    activeDetail.deltaWon >= 0 ? 'text-[#00e68a]' : 'text-[#ff3855]'
-                  }`}
-                >
-                  ({fmtWonCompactSigned(activeDetail.deltaWon)})
-                </span>
-              </>
-            ) : (
-              ruleSlot ?? <span className="text-slate-400">매 판 수익률(%) 결과가 1~10번 전광판에 바로 표시됩니다</span>
-            )}
-          </div>
-
-          <div className="flex shrink-0 items-center gap-2">
-            <span className="font-mono-num text-[10.5px] font-bold text-slate-300">
-              {curve.steps.length >= BANKROLL_SET_SIZE ? (
-                <span className="text-[#facc15]">10판 완주</span>
+      {/* Row 2: InlinePopupDock (with SetBoardContext) OR default 10-Trade Return Cards & Action Strip */}
+      {bottomSlot != null ? (
+        <SetBoardContext.Provider value={setBoardCtxValue}>
+          {bottomSlot}
+        </SetBoardContext.Provider>
+      ) : (
+        <div className={`flex flex-col gap-1.5 border-t pt-2 ${dividerBorder}`}>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px] leading-none">
+            <div className="min-w-0 flex-1 truncate text-slate-300">
+              {activeDetail ? (
+                <>
+                  <span className="font-mono-num font-bold text-slate-100">
+                    {activeDetail.idx}판
+                  </span>
+                  <span aria-hidden="true" className="mx-1.5 text-slate-600">
+                    ·
+                  </span>
+                  <span
+                    className={
+                      !activeDetail.liquidated && activeDetail.pct >= 0
+                        ? 'font-mono-num font-bold text-[#26d9a2]'
+                        : activeDetail.liquidated
+                          ? 'font-mono-num font-bold text-[#ff2442]'
+                          : 'font-mono-num font-bold text-[#ff6b81]'
+                    }
+                  >
+                    {activeDetail.liquidated
+                      ? `청산 ${fmtPctSigned(activeDetail.pct, 1)}`
+                      : fmtPctSigned(activeDetail.pct, 1)}
+                  </span>
+                  <span aria-hidden="true" className="mx-1.5 text-slate-600">
+                    ·
+                  </span>
+                  <span className="font-mono-num text-slate-300">
+                    {fmtWon(activeDetail.balBefore)} → {fmtWon(activeDetail.balAfter)}
+                  </span>{' '}
+                  <span
+                    className={`font-mono-num font-bold ${
+                      activeDetail.deltaWon >= 0 ? 'text-[#00c087]' : 'text-[#f6465d]'
+                    }`}
+                  >
+                    ({fmtWonCompactSigned(activeDetail.deltaWon)})
+                  </span>
+                </>
               ) : (
-                `${curve.steps.length}/${BANKROLL_SET_SIZE}판`
+                ruleSlot ?? <span className="text-slate-400">매 판 수익률(%) 결과가 1~10번 전광판에 바로 표시됩니다</span>
               )}
-            </span>
-            {actionSlot}
+            </div>
+
+            <div className="flex shrink-0 items-center gap-2">
+              <span className="font-mono-num text-[10.5px] font-bold text-slate-300">
+                {curve.steps.length >= BANKROLL_SET_SIZE ? (
+                  <span className="text-[#facc15]">10판 완주</span>
+                ) : (
+                  `${curve.steps.length}/${BANKROLL_SET_SIZE}판`
+                )}
+              </span>
+              {actionSlot}
+            </div>
           </div>
+
+          <StakeStepLadder
+            curve={curve}
+            hoverIdx={hoverIdx}
+            onHoverIdxChange={setHoverIdx}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+interface HeaderScoreboardStripProps {
+  steps: StakeStepInput[];
+  ruleSlot?: ReactNode;
+  actionSlot?: ReactNode;
+  rightSlot?: ReactNode;
+}
+
+/** Relocated original scoreboard Row 2 (10-round ladder + live trade detail + actions) placed inside the chart header bar. */
+export function HeaderScoreboardStrip({
+  steps,
+  ruleSlot,
+  actionSlot,
+  rightSlot,
+}: HeaderScoreboardStripProps) {
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const curve = useMemo(
+    () => computeSetStakeCurve(Array.isArray(steps) ? steps : [], INITIAL_BANKROLL),
+    [steps],
+  );
+  const hoveredStep =
+    hoverIdx != null ? curve.steps.find((s) => s.idx === hoverIdx) ?? null : null;
+  const latestStep = curve.steps.length ? curve.steps[curve.steps.length - 1] : null;
+  const activeDetail = hoveredStep ?? latestStep;
+
+  return (
+    <div
+      className="flex w-full min-w-0 flex-col gap-1.5 tabular-nums"
+      aria-label="차트 상단 10판 수익률 전광판"
+    >
+      <div className="flex w-full min-w-0 items-center justify-between gap-2 text-[11px] leading-none">
+        <div className="min-w-0 flex-1 truncate text-[#b4b4bc]">
+          {activeDetail ? (
+            <>
+              <span className="font-mono-num font-semibold text-[#f4f4f5]">
+                {activeDetail.idx}판
+              </span>
+              <span aria-hidden="true" className="mx-1.5 text-white/20">
+                ·
+              </span>
+              <span
+                className={
+                  !activeDetail.liquidated && activeDetail.pct >= 0
+                    ? 'font-mono-num font-semibold text-[#26d9a2]'
+                    : activeDetail.liquidated
+                      ? 'font-mono-num font-semibold text-[#ff526c]'
+                      : 'font-mono-num font-semibold text-[#ff6b81]'
+                }
+              >
+                {activeDetail.liquidated
+                  ? `청산 ${fmtPctSigned(activeDetail.pct, 1)}`
+                  : fmtPctSigned(activeDetail.pct, 1)}
+              </span>
+              <span aria-hidden="true" className="mx-1.5 text-white/20">
+                ·
+              </span>
+              <span className="font-mono-num text-[#b4b4bc]">
+                {fmtWon(activeDetail.balBefore)} → {fmtWon(activeDetail.balAfter)}
+              </span>{' '}
+              <span
+                className={`font-mono-num font-semibold ${
+                  activeDetail.deltaWon >= 0 ? 'text-[#26d9a2]' : 'text-[#ff6b81]'
+                }`}
+              >
+                ({fmtWonCompactSigned(activeDetail.deltaWon)})
+              </span>
+            </>
+          ) : (
+            ruleSlot ?? (
+              <span className="text-[#8a8a93]">
+                매 판 수익률(%) 결과가 1~10번 슬롯에 표시됩니다
+              </span>
+            )
+          )}
         </div>
 
-        <StakeStepLadder
-          curve={curve}
-          hoverIdx={hoverIdx}
-          onHoverIdxChange={setHoverIdx}
-        />
+        <div className="flex shrink-0 items-center gap-2">
+          <span className="font-mono-num text-[10.5px] font-semibold text-[#b4b4bc] whitespace-nowrap">
+            {curve.steps.length >= BANKROLL_SET_SIZE ? (
+              <span className="text-[#f5c451]">10판 완주</span>
+            ) : (
+              `${curve.steps.length}/${BANKROLL_SET_SIZE}판`
+            )}
+          </span>
+          {actionSlot}
+        </div>
+      </div>
+
+      <div className="flex w-full min-w-0 items-center gap-2">
+        <div className="min-w-0 flex-1">
+          <StakeStepLadder
+            curve={curve}
+            hoverIdx={hoverIdx}
+            onHoverIdxChange={setHoverIdx}
+            compact
+          />
+        </div>
+        {rightSlot && <div className="shrink-0">{rightSlot}</div>}
       </div>
     </div>
   );

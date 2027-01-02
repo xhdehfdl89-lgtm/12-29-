@@ -365,7 +365,6 @@ export interface CumTradeSources {
   games?: unknown[];
   reviews?: unknown[];
   liquidatedSets?: unknown[];
-  candleTrades?: unknown[];
 }
 
 export interface CumWindowComparison {

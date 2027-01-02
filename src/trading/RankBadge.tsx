@@ -2,15 +2,12 @@ import {useEffect, useState} from 'react';
 import {
   Flame,
   Gift,
-  Music,
   RotateCcw,
   Shield,
   ShieldAlert,
   Swords,
   TrendingDown,
   TrendingUp,
-  Volume2,
-  VolumeX,
 } from 'lucide-react';
 import {
   COUNT_ONLY_LEVERAGES,
@@ -36,7 +33,6 @@ import {
   useAddictionState,
 } from './addictionEngine';
 import {
-  getSfxVolume,
   isSfxMuted,
   playLossSound,
   playPromoFanfare,
@@ -45,16 +41,9 @@ import {
   playWaterDropSound,
   playWinSound,
   setSfxMuted,
-  setSfxVolume,
-  toggleSfxMuted,
 } from './gameSounds';
 import {
-  getBgmVolume,
-  isBgmMuted,
   setBgmGameState,
-  setBgmMuted,
-  setBgmVolume,
-  toggleBgmMuted,
   unlockBgmOnGesture,
 } from './gameBgm';
 import {RPS_SET_SIZE_OPTIONS, useRpsSetSize} from './RpsMatchModal';
@@ -85,15 +74,24 @@ export function RankCrest({
 
   return (
     <span
-      className={`relative inline-flex shrink-0 items-center justify-center ${className}`}
+      className={`relative inline-flex shrink-0 items-center justify-center rounded-full ${className}`}
       style={{width: size, height: size}}
     >
       {glow && !dimmed && (
         <span
           aria-hidden="true"
-          className="pointer-events-none absolute inset-[-18%] rounded-full blur-xl opacity-85"
+          className="pointer-events-none absolute inset-[-10%] rounded-full blur-lg opacity-65"
           style={{
             background: `radial-gradient(circle, ${emblem.glow} 0%, transparent 72%)`,
+          }}
+        />
+      )}
+      {!dimmed && !imgFailed && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-[4%] z-0 rounded-full bg-[#000000]"
+          style={{
+            boxShadow: `inset 0 0 0 1px ${emblem.border}`,
           }}
         />
       )}
@@ -105,7 +103,7 @@ export function RankCrest({
         >
           <path
             d="M32 4 L54 14 V32 C54 46 43 56 32 60 C21 56 10 46 10 32 V14 Z"
-            fill="#0b1019"
+            fill="#0b0b0d"
             stroke={emblem.accent}
             strokeWidth="3.5"
           />
@@ -125,20 +123,22 @@ export function RankCrest({
           referrerPolicy="no-referrer"
           draggable={false}
           onError={() => setImgFailed(true)}
-          className={`relative z-10 h-full w-full object-contain select-none ${
-            dimmed ? 'opacity-35 grayscale contrast-90' : 'mix-blend-lighten'
+          className={`relative z-10 h-full w-full rounded-full object-contain select-none ${
+            dimmed
+              ? 'opacity-35 grayscale contrast-90'
+              : 'brightness-[1.08] contrast-[1.18] saturate-[1.22]'
           }`}
           style={{
             WebkitMaskImage:
-              'radial-gradient(circle at 50% 50%, rgba(0,0,0,1) 60%, rgba(0,0,0,0) 99%)',
+              'radial-gradient(circle at 50% 50%, rgba(0,0,0,1) 76%, rgba(0,0,0,0) 99%)',
             maskImage:
-              'radial-gradient(circle at 50% 50%, rgba(0,0,0,1) 60%, rgba(0,0,0,0) 99%)',
+              'radial-gradient(circle at 50% 50%, rgba(0,0,0,1) 76%, rgba(0,0,0,0) 99%)',
           }}
         />
       )}
       {showDivision && (
         <span
-          className="absolute -bottom-0.5 left-1/2 z-20 -translate-x-1/2 rounded border bg-[#06090f]/95 px-1.5 py-[1px] font-mono-num text-[8.5px] leading-none font-black tracking-[0.06em]"
+          className="absolute -bottom-0.5 left-1/2 z-20 -translate-x-1/2 rounded border bg-[#060607]/95 px-1.5 py-[1px] font-mono-num text-[8.5px] leading-none font-black tracking-[0.06em]"
           style={{
             borderColor: dimmed ? 'rgba(255,255,255,0.12)' : emblem.border,
             color: dimmed ? '#64748b' : emblem.accentSoft,
@@ -170,8 +170,8 @@ function RecentResultStrip({recent}: {recent: number[]}) {
               res === undefined
                 ? 'bg-white/[0.10]'
                 : res > 0
-                  ? 'bg-[#00e68a]'
-                  : 'bg-[#ff3855]'
+                  ? 'bg-[#00c087]'
+                  : 'bg-[#f6465d]'
             }`}
           />
         );
@@ -235,7 +235,7 @@ export function HeaderRankCluster({
 
   return (
     <div
-      className="inline-flex shrink-0 items-center gap-0.5 rounded-lg border border-white/[0.12] bg-[#0b111c] p-0.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
+      className="inline-flex shrink-0 items-center gap-0.5 rounded-lg border border-white/[0.12] bg-[#0b0b0d] p-0.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
       aria-label="게임 티어 · LP 및 레벨 현황"
     >
       {items.map((item) => {
@@ -332,7 +332,7 @@ interface RankShowcaseTabProps {
   onNotify?: (msg: string) => void;
 }
 
-/** Right wing Level/Rank tab with authentic 10-tier LoL LP showcase & separate infinite Level box. */
+/** Right wing Level/Rank tab redesigned in Google Material 3 dark tonal aesthetic. */
 export function RankShowcaseTab({
   focusMode,
   onFocusModeChange,
@@ -343,10 +343,6 @@ export function RankShowcaseTab({
   const addiction = useAddictionState();
   const [rpsSetSize, updateRpsSetSize] = useRpsSetSize();
   const [confirmReset, setConfirmReset] = useState(false);
-  const [muted, setMuted] = useState(() => isSfxMuted());
-  const [sfxVol, setSfxVol] = useState(() => Math.round(getSfxVolume() * 100));
-  const [bgmMuted, setBgmMutedState] = useState(() => isBgmMuted());
-  const [bgmVol, setBgmVol] = useState(() => Math.round(getBgmVolume() * 100));
 
   useEffect(() => {
     setConfirmReset(false);
@@ -368,6 +364,11 @@ export function RankShowcaseTab({
   const masteryTop = Object.values(addiction.mastery)
     .sort((a, b) => b.xp - a.xp)
     .slice(0, 4);
+
+  const playPreview = (fn: () => void) => {
+    if (isSfxMuted()) setSfxMuted(false);
+    fn();
+  };
 
   const handleClaimQuest = (id: 'discipline' | 'revenge' | 'quality') => {
     const res = claimDailyQuest(id);
@@ -400,155 +401,35 @@ export function RankShowcaseTab({
   };
 
   return (
-    <div className="flex flex-1 min-h-0 flex-col overflow-y-auto overflow-x-hidden px-3 py-3 space-y-3">
-      {/* Season & Audio Mixer (BGM + SFX) */}
-      <div className="space-y-2 rounded-lg border border-white/[0.08] bg-[#06090f] px-2.5 py-2">
-        <div className="flex items-center justify-between gap-2 text-[10px] text-slate-400">
-          <span className="font-mono-num font-bold text-slate-300">
+    <div className="flex flex-1 min-h-0 flex-col overflow-y-auto overflow-x-hidden bg-[#09090b] px-4 py-4 space-y-5">
+      {/* Top Season Meta & Match Pace Segmented Control */}
+      <div className="space-y-2.5">
+        <div className="flex items-center justify-between gap-2 px-0.5 text-[11px] text-[#8a8a93]">
+          <span className="font-mono-num">
             {addiction.seasonKey} · 최고 {addiction.bestWinStreak}연승
           </span>
-          <button
-            type="button"
-            onClick={() => {
-              const next = toggleBgmMuted();
-              setBgmMutedState(next);
-              if (!next) unlockBgmOnGesture();
-            }}
-            className="inline-flex items-center gap-1 rounded-md border border-white/[0.1] bg-white/[0.03] px-1.5 py-0.5 text-[9.5px] font-semibold text-slate-300 hover:bg-white/[0.07] cursor-pointer whitespace-nowrap"
-          >
-            <Music className={`w-3 h-3 ${bgmMuted ? 'text-slate-500' : 'text-amber-300'}`} />
-            {bgmMuted ? 'BGM 꺼짐' : `BGM ${bgmVol}%`}
-          </button>
+          <span className="font-mono-num text-[#e4e4e7] font-medium">
+            {isCurrentLevEmblem ? `${currentLev}x LP 반영` : `${currentLev}x 횟수만`}
+          </span>
         </div>
 
-        {/* BGM Volume */}
-        <div className="flex items-center gap-2 min-w-0">
-          <span className="w-7 text-[9px] font-semibold text-slate-400 shrink-0">BGM</span>
-          <input
-            type="range"
-            min={0}
-            max={100}
-            step={5}
-            value={bgmMuted ? 0 : bgmVol}
-            onChange={(e) => {
-              const v = Number(e.target.value);
-              setBgmVol(v);
-              setBgmVolume(v / 100);
-              if (v > 0 && bgmMuted) {
-                setBgmMuted(false);
-                setBgmMutedState(false);
-              }
-              unlockBgmOnGesture();
-            }}
-            aria-label="배경음악 볼륨"
-            className="h-1 flex-1 min-w-0 accent-amber-400 cursor-pointer"
-          />
-          <button
-            type="button"
-            onClick={() => setMuted(toggleSfxMuted())}
-            className="inline-flex shrink-0 items-center gap-0.5 rounded border border-white/[0.1] bg-white/[0.03] px-1.5 py-[2px] text-[9px] font-semibold text-slate-300 hover:bg-white/[0.07] cursor-pointer whitespace-nowrap"
-          >
-            {muted ? <VolumeX className="w-2.5 h-2.5 text-slate-500" /> : <Volume2 className="w-2.5 h-2.5 text-emerald-300" />}
-            {muted ? 'OFF' : `${sfxVol}%`}
-          </button>
-        </div>
-
-        {/* SFX Volume */}
-        <div className="flex items-center gap-2 min-w-0">
-          <span className="w-7 text-[9px] font-semibold text-slate-400 shrink-0">SFX</span>
-          <input
-            type="range"
-            min={0}
-            max={100}
-            step={5}
-            value={muted ? 0 : sfxVol}
-            onChange={(e) => {
-              const v = Number(e.target.value);
-              setSfxVol(v);
-              setSfxVolume(v / 100);
-              if (v > 0 && muted) {
-                setSfxMuted(false);
-                setMuted(false);
-              }
-            }}
-            aria-label="효과음 볼륨"
-            className="h-1 flex-1 min-w-0 accent-emerald-400 cursor-pointer"
-          />
-        </div>
-
-        {/* SFX Audition Buttons (Clean 5-col grid so labels never overflow panel width) */}
-        <div className="grid grid-cols-5 gap-1">
-          <button
-            type="button"
-            onClick={() => {
-              if (muted) { setSfxMuted(false); setMuted(false); }
-              playWaterDropSound(true);
-            }}
-            className="rounded border border-cyan-400/30 bg-cyan-500/12 px-1 py-[3px] text-[9px] font-bold text-cyan-200 hover:bg-cyan-500/20 cursor-pointer truncate"
-          >
-            물방울
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              if (muted) { setSfxMuted(false); setMuted(false); }
-              playWinSound('S+');
-            }}
-            className="rounded border border-emerald-400/30 bg-emerald-500/12 px-1 py-[3px] text-[9px] font-bold text-emerald-200 hover:bg-emerald-500/20 cursor-pointer truncate"
-          >
-            보물
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              if (muted) { setSfxMuted(false); setMuted(false); }
-              playStreakSound(5);
-            }}
-            className="rounded border border-amber-400/30 bg-amber-500/12 px-1 py-[3px] text-[9px] font-bold text-amber-200 hover:bg-amber-500/20 cursor-pointer truncate"
-          >
-            펜타
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              if (muted) { setSfxMuted(false); setMuted(false); }
-              playPromoFanfare();
-            }}
-            className="rounded border border-sky-400/30 bg-sky-500/12 px-1 py-[3px] text-[9px] font-bold text-sky-200 hover:bg-sky-500/20 cursor-pointer truncate"
-          >
-            승급
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              if (muted) { setSfxMuted(false); setMuted(false); }
-              playLossSound(true);
-            }}
-            className="rounded border border-rose-400/30 bg-rose-500/12 px-1 py-[3px] text-[9px] font-bold text-rose-200 hover:bg-rose-500/20 cursor-pointer truncate"
-          >
-            청산
-          </button>
-        </div>
-      </div>
-
-      {/* Match Pace Selector (Solves slow 10-trade sets!) */}
-      <div className="flex items-center justify-between gap-2 rounded-lg border border-white/[0.08] bg-[#06090f] px-2 py-1">
-        <span className="text-[9.5px] font-semibold text-slate-400 whitespace-nowrap">
-          1세트 길이
-        </span>
-        <div className="flex items-center gap-1">
+        <div
+          role="group"
+          aria-label="1세트 길이 선택"
+          className="grid grid-cols-3 gap-1 rounded-full bg-[#0f0f12] p-1"
+        >
           {RPS_SET_SIZE_OPTIONS.map((sz) => {
             const active = rpsSetSize === sz;
-            const lbl = sz === 3 ? '3판 스피드' : sz === 5 ? '5판' : '10판';
+            const lbl = sz === 3 ? '3판 스피드' : sz === 5 ? '5판 세트' : '10판 세트';
             return (
               <button
                 key={sz}
                 type="button"
                 onClick={() => updateRpsSetSize(sz)}
-                className={`rounded-md border px-2 py-0.5 text-[9.5px] font-bold whitespace-nowrap cursor-pointer transition-colors ${
+                className={`h-8 rounded-full text-[11px] font-semibold whitespace-nowrap cursor-pointer transition-colors duration-150 ${
                   active
-                    ? 'border-amber-400/50 bg-amber-500/20 text-amber-200'
-                    : 'border-transparent text-slate-400 hover:bg-white/[0.05] hover:text-slate-200'
+                    ? 'bg-[#2a384e] text-[#c2e7ff]'
+                    : 'text-[#8a8a93] hover:text-[#e4e4e7]'
                 }`}
               >
                 {lbl}
@@ -558,81 +439,69 @@ export function RankShowcaseTab({
         </div>
       </div>
 
-      {/* HERO: Authentic LoL Ranked Crest & LP Display */}
+      {/* HERO: Clean Material 3 Tonal Rank Card */}
       <section
-        className="relative flex flex-col items-center rounded-xl border bg-[#070b12] px-3 pt-3.5 pb-3 text-center overflow-hidden"
+        className="relative flex flex-col items-center rounded-3xl bg-[#0f0f12] px-4 pt-5 pb-4 text-center overflow-hidden"
         style={{
-          borderColor: emblem.border,
-          backgroundImage: `radial-gradient(circle at 50% 28%, ${emblem.glow} 0%, rgba(9,13,20,0.92) 60%, #070b12 100%)`,
+          backgroundImage: `radial-gradient(circle at 50% 24%, ${emblem.glow} 0%, rgba(24,27,34,0.92) 60%, #0f0f12 100%)`,
         }}
       >
-        <div className="flex w-full items-center justify-between text-[10px]">
-          <span className="inline-flex items-center gap-1 font-semibold text-slate-300">
-            <Shield className="w-3 h-3" style={{color: emblem.accentSoft}} />
-            랭크 티어 (5배·10배)
-          </span>
-          <span
-            className={`font-mono-num text-[9.5px] font-bold ${
-              isCurrentLevEmblem ? 'text-[#00e68a]' : 'text-amber-300'
-            }`}
-          >
-            {isCurrentLevEmblem ? `${currentLev}x LP 반영` : `${currentLev}x 횟수만`}
-          </span>
+        <div className="flex w-full items-center justify-center gap-1.5 text-[11px] font-medium text-[#b4b4bc]">
+          <Shield className="w-3.5 h-3.5" style={{color: emblem.accentSoft}} />
+          <span>현재 랭크 티어</span>
         </div>
 
-        <div className="my-2 flex items-center justify-center">
-          <RankCrest emblem={emblem} size={126} glow showDivision />
+        <div className="my-2.5 flex items-center justify-center">
+          <RankCrest emblem={emblem} size={116} glow showDivision />
         </div>
 
         <div
-          className="text-[20px] font-black tracking-[-0.02em]"
+          className="text-[22px] font-bold tracking-[-0.02em]"
           style={{color: emblem.accentSoft}}
         >
           {emblem.name}
         </div>
 
-        <div className="mt-1 flex items-center justify-center gap-2">
-          <span className="font-mono-num text-[24px] leading-none font-black text-white">
+        <div className="mt-1 flex items-baseline justify-center gap-2">
+          <span className="font-mono-num text-[28px] leading-none font-bold tracking-[-0.03em] text-[#f4f4f5]">
             {track.lp}
-            <span className="ml-0.5 text-[13px] font-bold text-slate-400">LP</span>
+            <span className="ml-1 text-[13px] font-medium text-[#8a8a93]">LP</span>
           </span>
           {track.lastLpDelta !== null && (
             <span
-              className={`rounded-md border px-1.5 py-0.5 font-mono-num text-[10px] font-extrabold ${
-                track.lastLpDelta >= 0
-                  ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-200'
-                  : 'border-rose-400/40 bg-rose-500/15 text-rose-200'
+              className={`font-mono-num text-[12px] font-semibold ${
+                track.lastLpDelta >= 0 ? 'text-[#26d9a2]' : 'text-[#ff6b81]'
               }`}
             >
-              {track.lastLpDelta >= 0 ? `+${track.lastLpDelta}` : track.lastLpDelta} LP
+              {track.lastLpDelta >= 0 ? `+${track.lastLpDelta}` : track.lastLpDelta}
             </span>
           )}
         </div>
 
-        <div className="mt-1 font-mono-num text-[9.5px] text-slate-400">
+        <div className="mt-1.5 font-mono-num text-[11px] text-[#8a8a93]">
           최고 {peakEmblem.name} ({track.peakLp}LP) · 승급{' '}
-          <span className="text-[#00e68a] font-bold">{track.crestPromotions}</span> · 강등{' '}
-          <span className="text-[#ff3855] font-bold">{track.demotions}</span>
+          <span className="text-[#26d9a2] font-semibold">{track.crestPromotions}</span> · 강등{' '}
+          <span className="text-[#ff6b81] font-semibold">{track.demotions}</span>
         </div>
 
-        {/* Status Chips (Promo Series / Streak Title / Hot Streak / Shield) */}
+        {/* Active Promotion Series */}
         {track.promoSeries && (
-          <div className="mt-2 w-full rounded-lg border border-amber-400/50 bg-amber-500/12 px-2.5 py-1.5 text-center">
-            <div className="text-[10px] font-black text-amber-200">
+          <div className="mt-3 w-full rounded-2xl bg-[#2a2415] px-3 py-2.5 text-center">
+            <div className="text-[11.5px] font-semibold text-[#f5c451]">
               {track.promoSeries.targetName} 승급전 (3판 2선승)
             </div>
-            <div className="mt-1 flex items-center justify-center gap-2">
+            <div className="mt-1.5 flex items-center justify-center gap-2.5">
               {[0, 1, 2].map((i) => {
                 const r = track.promoSeries?.results[i];
                 return (
                   <span
                     key={i}
-                    className={`inline-block h-3 w-3 rounded-full border ${
+                    className={`inline-block h-3 w-3 rounded-full ${
                       r === 1
-                        ? 'border-emerald-300 bg-[#00e68a]'
+                        ? 'bg-[#26d9a2]'
                         : r === 0
-                          ? 'border-rose-300 bg-[#ff3855]'
-                          : 'border-amber-200/40 bg-black/40'
+                          ? 'bg-[#ff6b81]'
+                          : 'bg-white/[0.18]'
                     }`}
                   />
                 );
@@ -640,63 +509,68 @@ export function RankShowcaseTab({
             </div>
           </div>
         )}
-        <div className="mt-1.5 flex flex-wrap items-center justify-center gap-1">
-          {streakTitle && (
-            <span className="inline-flex items-center gap-1 rounded-md border border-amber-400/50 bg-amber-500/18 px-1.5 py-0.5 text-[9px] font-bold text-amber-200">
-              <Flame className="w-2.5 h-2.5" />
-              {track.winStreak}연승 · {streakTitle}
-            </span>
-          )}
-          {winStats.isHotStreak && (
-            <span className="inline-flex items-center gap-1 rounded-md border border-emerald-400/45 bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-bold text-emerald-200">
-              승률 {HOT_STREAK_WIN_RATE}%↑ (+8 LP)
-            </span>
-          )}
-          {track.emblemTierIdx > 0 && !track.demotionShield && track.lp === 0 && (
-            <span className="inline-flex items-center gap-1 rounded-md border border-rose-400/45 bg-rose-500/15 px-1.5 py-0.5 text-[9px] font-bold text-rose-200">
-              <ShieldAlert className="w-2.5 h-2.5" />
-              강등 위험
-            </span>
-          )}
-          {track.lastEmblemEvent === 'promoted' && (
-            <span className="inline-flex items-center gap-1 rounded-md border border-emerald-400/35 bg-emerald-500/12 px-1.5 py-0.5 text-[9px] font-bold text-emerald-200">
-              <TrendingUp className="w-2.5 h-2.5" />
-              최근 승급
-            </span>
-          )}
-          {track.lastEmblemEvent === 'demoted' && (
-            <span className="inline-flex items-center gap-1 rounded-md border border-rose-400/35 bg-rose-500/12 px-1.5 py-0.5 text-[9px] font-bold text-rose-200">
-              <TrendingDown className="w-2.5 h-2.5" />
-              최근 강등
-            </span>
-          )}
-        </div>
+
+        {/* Quiet unboxed status line instead of pill sandwiches */}
+        {(streakTitle ||
+          winStats.isHotStreak ||
+          (track.emblemTierIdx > 0 && !track.demotionShield && track.lp === 0) ||
+          track.lastEmblemEvent) && (
+          <div className="mt-2 flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 text-[10.5px] font-medium">
+            {streakTitle && (
+              <span className="inline-flex items-center gap-1 text-[#f5c451]">
+                <Flame className="w-3 h-3" />
+                {track.winStreak}연승 · {streakTitle}
+              </span>
+            )}
+            {winStats.isHotStreak && (
+              <span className="text-[#26d9a2]">승률 {HOT_STREAK_WIN_RATE}%↑ (+8 LP)</span>
+            )}
+            {track.emblemTierIdx > 0 && !track.demotionShield && track.lp === 0 && (
+              <span className="inline-flex items-center gap-1 text-[#ff6b81]">
+                <ShieldAlert className="w-3 h-3" />
+                강등 위험
+              </span>
+            )}
+            {track.lastEmblemEvent === 'promoted' && (
+              <span className="inline-flex items-center gap-1 text-[#26d9a2]">
+                <TrendingUp className="w-3 h-3" />
+                최근 승급
+              </span>
+            )}
+            {track.lastEmblemEvent === 'demoted' && (
+              <span className="inline-flex items-center gap-1 text-[#ff6b81]">
+                <TrendingDown className="w-3 h-3" />
+                최근 강등
+              </span>
+            )}
+          </div>
+        )}
 
         {/* LP Progress Bar */}
-        <div className="mt-3 w-full space-y-1.5 text-left">
-          <div className="flex items-center justify-between text-[10px]">
+        <div className="mt-4 w-full space-y-2 text-left">
+          <div className="flex items-center justify-between text-[11px]">
             {lpInfo.nextLabel ? (
               <>
-                <span className="text-slate-300 font-semibold">
-                  다음: <strong className="text-white">{lpInfo.nextLabel}</strong>
+                <span className="text-[#b4b4bc]">
+                  다음 목표 <strong className="font-semibold text-[#f4f4f5]">{lpInfo.nextLabel}</strong>
                 </span>
-                <span className="font-mono-num font-bold" style={{color: emblem.accentSoft}}>
+                <span className="font-mono-num font-semibold" style={{color: emblem.accentSoft}}>
                   {lpInfo.targetLp
-                    ? `${track.lp} / ${lpInfo.targetLp} LP (${Math.max(0, lpInfo.targetLp - track.lp)}남음)`
+                    ? `${track.lp} / ${lpInfo.targetLp} LP`
                     : `${track.lp} LP`}
                 </span>
               </>
             ) : (
               <>
-                <span className="text-[#fef08a] font-bold">최상위 챌린저</span>
-                <span className="font-mono-num font-bold text-[#fef08a]">
-                  무한 LP 경쟁 ({track.lp} LP)
+                <span className="font-semibold text-[#f5c451]">최상위 챌린저</span>
+                <span className="font-mono-num font-semibold text-[#f5c451]">
+                  {track.lp} LP
                 </span>
               </>
             )}
           </div>
 
-          <div className="h-2 w-full overflow-hidden rounded-full bg-white/[0.08]">
+          <div className="h-2 w-full overflow-hidden rounded-full bg-[#26262b]">
             <div
               className="h-full rounded-full transition-all duration-300"
               style={{
@@ -708,71 +582,68 @@ export function RankShowcaseTab({
 
           <div className="flex items-center justify-between pt-0.5">
             <RecentResultStrip recent={track.recentResults} />
-            <span className="font-mono-num text-[9.5px] text-slate-400">
+            <span className="font-mono-num text-[10.5px] text-[#8a8a93]">
               {winStats.winRate !== null ? `승률 ${winStats.winRate.toFixed(0)}%` : '전적 대기'}
               {track.winStreak >= 2 ? ` · ${track.winStreak}연승` : ''}
               {track.lossStreak >= 2 ? ` · ${track.lossStreak}연패` : ''}
             </span>
           </div>
 
-          <div className="text-[9px] leading-snug text-slate-500 pt-0.5">
+          <p className="pt-1 text-[10px] leading-relaxed text-[#666670]">
             승 +28LP (10x +4 · 연승 +4~8 · 승률70%↑ +8) · 패 -18LP (청산 -28)
             <br />
-            100LP 승급(초과분 이월) · 0LP 보호 1회 소진 후 패배 시 75LP 강등
-          </div>
+            100LP 승급 · 0LP 보호 1회 소진 후 패배 시 75LP 강등
+          </p>
         </div>
       </section>
 
-      {/* Daily Quests (3 Missions + Daily Chest) */}
-      <section className="rounded-xl border border-white/[0.1] bg-[#070b12] p-2.5 space-y-2">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-1.5">
-            <Gift className="w-3.5 h-3.5 text-amber-300" />
-            <span className="text-[10.5px] font-bold text-slate-200">오늘의 미션 3</span>
-          </div>
-          <span className="font-mono-num text-[9.5px] text-slate-400">
-            오늘 {addiction.todayWins}승/{addiction.todayGames}판
+      {/* Daily Quests Sheet */}
+      <section>
+        <div className="flex items-center justify-between px-1 pb-2">
+          <h3 className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-[#e4e4e7]">
+            <Gift className="w-3.5 h-3.5" />
+            오늘의 미션
+          </h3>
+          <span className="font-mono-num text-[10.5px] text-[#8a8a93]">
+            {addiction.todayWins}승 / {addiction.todayGames}판
           </span>
         </div>
 
-        <div className="space-y-1.5">
+        <div className="rounded-2xl bg-[#0f0f12] divide-y divide-white/[0.06]">
           {addiction.quests.map((q) => {
             const done = q.progress >= q.target;
             const ratio = Math.min(100, Math.round((q.progress / q.target) * 100));
             return (
-              <div
-                key={q.id}
-                className="rounded-lg border border-white/[0.07] bg-white/[0.025] px-2 py-1.5 space-y-1"
-              >
-                <div className="flex items-center justify-between gap-2">
+              <div key={q.id} className="px-3.5 py-3 space-y-2">
+                <div className="flex items-center justify-between gap-2.5">
                   <div className="min-w-0">
-                    <div className="text-[10px] font-bold text-slate-200 truncate">
+                    <div className="text-[12px] font-medium text-[#e4e4e7] truncate">
                       {q.title}
                     </div>
-                    <div className="text-[9px] text-slate-400 truncate">{q.desc}</div>
+                    <div className="text-[10.5px] text-[#8a8a93] truncate">{q.desc}</div>
                   </div>
                   {q.claimed ? (
-                    <span className="shrink-0 font-mono-num text-[9px] font-bold text-slate-500">
+                    <span className="shrink-0 text-[10.5px] font-medium text-[#666670]">
                       완료
                     </span>
                   ) : done ? (
                     <button
                       type="button"
                       onClick={() => handleClaimQuest(q.id)}
-                      className="shrink-0 rounded-md border border-emerald-400/55 bg-emerald-500/20 px-1.5 py-0.5 font-mono-num text-[9px] font-black text-emerald-200 hover:bg-emerald-500/30 cursor-pointer whitespace-nowrap"
+                      className="shrink-0 rounded-full bg-[#e4e4e7] px-3 py-1 font-mono-num text-[10.5px] font-semibold text-[#09090b] hover:bg-[#ffffff] cursor-pointer whitespace-nowrap"
                     >
-                      +{q.rewardLp}LP 받기
+                      +{q.rewardLp} LP
                     </button>
                   ) : (
-                    <span className="shrink-0 font-mono-num text-[9.5px] font-bold text-slate-300">
+                    <span className="shrink-0 font-mono-num text-[11px] font-medium text-[#b4b4bc]">
                       {q.progress}/{q.target}
                     </span>
                   )}
                 </div>
-                <div className="h-1 w-full overflow-hidden rounded-full bg-white/[0.08]">
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#26262b]">
                   <div
                     className={`h-full rounded-full ${
-                      done ? 'bg-[#00e68a]' : 'bg-sky-400'
+                      done ? 'bg-[#26d9a2]' : 'bg-[#e4e4e7]'
                     }`}
                     style={{width: `${ratio}%`}}
                   />
@@ -780,62 +651,64 @@ export function RankShowcaseTab({
               </div>
             );
           })}
+
+          {allQuestsDone && !addiction.chestClaimed && (
+            <div className="p-3">
+              <button
+                type="button"
+                onClick={handleClaimChest}
+                className="w-full h-9 rounded-full bg-[#f5c451] hover:bg-[#fde293] text-[12px] font-semibold text-[#3c2d00] cursor-pointer transition-colors"
+              >
+                오늘의 상자 열기 (+30 LP)
+              </button>
+            </div>
+          )}
+
+          {addiction.totalRevengeWins > 0 && (
+            <div className="flex items-center justify-between px-3.5 py-2.5 text-[11px] text-[#26d9a2]">
+              <span className="inline-flex items-center gap-1.5 font-medium">
+                <Swords className="w-3.5 h-3.5" />
+                오답 복습(R) 설욕 성공
+              </span>
+              <span className="font-mono-num font-semibold">
+                {addiction.totalRevengeWins}회 · +{addiction.revengeRecoveredLp}LP
+              </span>
+            </div>
+          )}
         </div>
-
-        {allQuestsDone && !addiction.chestClaimed && (
-          <button
-            type="button"
-            onClick={handleClaimChest}
-            className="w-full h-8 rounded-lg border border-amber-400/60 bg-amber-500/20 hover:bg-amber-500/30 text-[10.5px] font-black text-amber-100 cursor-pointer"
-          >
-            오늘의 상자 열기 (+30 LP 보너스)
-          </button>
-        )}
-
-        {addiction.totalRevengeWins > 0 && (
-          <div className="flex items-center justify-between pt-0.5 text-[9.5px] text-emerald-300">
-            <span className="inline-flex items-center gap-1 font-semibold">
-              <Swords className="w-3 h-3" />
-              오답 복습(R) 설욕 성공
-            </span>
-            <span className="font-mono-num font-bold">
-              {addiction.totalRevengeWins}회 (+{addiction.revengeRecoveredLp}LP)
-            </span>
-          </div>
-        )}
       </section>
 
       {/* Champion Mastery (Symbol M1~M7) */}
       {masteryTop.length > 0 && (
-        <section className="space-y-1.5">
-          <div className="flex items-center justify-between px-0.5">
-            <span className="text-[10.5px] font-bold text-slate-200">종목 숙련도 (M1~M7)</span>
-            <span className="text-[9px] text-slate-500">최고 등급 포함</span>
+        <section>
+          <div className="flex items-center justify-between px-1 pb-2">
+            <h3 className="text-[11.5px] font-semibold text-[#e4e4e7]">종목 숙련도</h3>
+            <span className="text-[10px] text-[#8a8a93]">M1–M7</span>
           </div>
-          <div className="grid grid-cols-2 gap-1.5">
+          <div className="grid grid-cols-2 gap-2">
             {masteryTop.map((m) => {
               const info = getMasteryLevel(m.xp);
               const wr = m.games > 0 ? Math.round((m.wins / m.games) * 100) : 0;
               return (
                 <div
                   key={m.key}
-                  className="rounded-lg border border-white/[0.08] bg-white/[0.025] px-2 py-1.5 space-y-1"
+                  className="rounded-2xl bg-[#0f0f12] px-3.5 py-3 space-y-2"
                 >
                   <div className="flex items-center justify-between">
-                    <span className="text-[10.5px] font-extrabold text-white">{m.label}</span>
-                    <span className="font-mono-num text-[9.5px] font-black text-sky-300">
+                    <span className="text-[12.5px] font-semibold text-[#f4f4f5]">{m.label}</span>
+                    <span className="font-mono-num text-[11px] font-semibold text-[#e4e4e7]">
                       M{info.level}
                     </span>
                   </div>
-                  <div className="h-1 w-full overflow-hidden rounded-full bg-white/[0.08]">
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#26262b]">
                     <div
-                      className="h-full rounded-full bg-gradient-to-r from-sky-400 to-cyan-200"
+                      className="h-full rounded-full bg-[#e4e4e7]"
                       style={{width: `${Math.max(8, Math.round(info.ratio * 100))}%`}}
                     />
                   </div>
-                  <div className="flex items-center justify-between font-mono-num text-[8.5px] text-slate-400">
+                  <div className="flex items-center justify-between font-mono-num text-[10px] text-[#8a8a93]">
                     <span>{wr}% ({m.games}판)</span>
-                    <span className="font-bold text-amber-200">최고 {m.bestGrade}</span>
+                    <span className="font-semibold text-[#f5c451]">{m.bestGrade}</span>
                   </div>
                 </div>
               );
@@ -844,42 +717,47 @@ export function RankShowcaseTab({
         </section>
       )}
 
-      {/* 5x / 10x Per-Leverage Win Rate Cards */}
-      <section className="space-y-1.5">
-        <div className="px-0.5 text-[10.5px] font-bold text-slate-200">LP 반영 레버리지 전적</div>
-        <div className="grid grid-cols-2 gap-1.5">
+      {/* 5x / 10x Per-Leverage Win Rate */}
+      <section>
+        <h3 className="px-1 pb-2 text-[11.5px] font-semibold text-[#e4e4e7]">
+          LP 반영 레버리지 전적
+        </h3>
+        <div className="grid grid-cols-2 gap-2">
           {EMBLEM_LEVERAGES.map((tierLev) => {
             const st = track.levStats[tierLev] || {wins: 0, losses: 0, recent: []};
             const ws = computeWindowStats(st.recent);
+            const active = currentLev === tierLev;
             return (
               <div
                 key={tierLev}
-                className={`rounded-lg border px-2.5 py-2 ${
-                  currentLev === tierLev
-                    ? 'border-[#38bdf8]/45 bg-[#38bdf8]/[0.08]'
-                    : 'border-white/[0.08] bg-white/[0.025]'
+                className={`rounded-2xl px-3.5 py-3 ${
+                  active ? 'bg-[#242429]' : 'bg-[#0f0f12]'
                 }`}
               >
                 <div className="flex items-center justify-between">
-                  <span className="font-mono-num text-[11px] font-extrabold text-white">
+                  <span
+                    className={`font-mono-num text-[12.5px] font-semibold ${
+                      active ? 'text-[#c2e7ff]' : 'text-[#e4e4e7]'
+                    }`}
+                  >
                     {tierLev}배
                   </span>
                   <span
-                    className={`font-mono-num text-[11px] font-extrabold ${
+                    className={`font-mono-num text-[13px] font-semibold ${
                       ws.winRate === null
-                        ? 'text-slate-500'
+                        ? 'text-[#666670]'
                         : ws.winRate >= HOT_STREAK_WIN_RATE
-                          ? 'text-[#00e68a]'
+                          ? 'text-[#26d9a2]'
                           : ws.winRate < 50
-                            ? 'text-[#ff3855]'
-                            : 'text-amber-300'
+                            ? 'text-[#ff6b81]'
+                            : 'text-[#f5c451]'
                     }`}
                   >
                     {ws.winRate === null ? '-' : `${ws.winRate.toFixed(0)}%`}
                   </span>
                 </div>
-                <div className="mt-0.5 font-mono-num text-[9.5px] text-slate-400">
-                  최근 {ws.wins}승 {ws.losses}패 (누적 {st.wins + st.losses}판)
+                <div className="mt-1 font-mono-num text-[10px] text-[#8a8a93]">
+                  {ws.wins}승 {ws.losses}패 · 누적 {st.wins + st.losses}판
                 </div>
               </div>
             );
@@ -887,13 +765,13 @@ export function RankShowcaseTab({
         </div>
       </section>
 
-      {/* 10 Official-Style LoL Tier Crests Gallery */}
-      <section className="space-y-1.5">
-        <div className="flex items-center justify-between px-0.5">
-          <span className="text-[10.5px] font-bold text-slate-200">10대 티어 휘장</span>
-          <span className="font-mono-num text-[9.5px] text-slate-500">IV → I · Apex</span>
+      {/* 10 Tier Crests Gallery */}
+      <section>
+        <div className="flex items-center justify-between px-1 pb-2">
+          <h3 className="text-[11.5px] font-semibold text-[#e4e4e7]">10대 티어 휘장</h3>
+          <span className="font-mono-num text-[10px] text-[#8a8a93]">IV–I · Apex</span>
         </div>
-        <div className="grid grid-cols-5 gap-1">
+        <div className="grid grid-cols-5 gap-1.5 rounded-2xl bg-[#0f0f12] p-2.5">
           {RANK_TIER_BASES.map((tier) => {
             const tierEmblem = getEmblemByIndex(tier.startIdx);
             const activeTier = emblem.base === tier.id;
@@ -902,21 +780,18 @@ export function RankShowcaseTab({
               <div
                 key={tier.id}
                 title={tier.label}
-                className={`flex flex-col items-center rounded-lg border px-1 py-1.5 text-center ${
+                className={`flex flex-col items-center rounded-xl px-1 py-2 text-center transition-colors ${
                   activeTier
-                    ? 'bg-white/[0.08]'
+                    ? 'bg-[#2a3140]'
                     : reached
-                      ? 'border-white/[0.12] bg-white/[0.02]'
-                      : 'border-white/[0.05] bg-[#06090f]'
+                      ? 'bg-transparent'
+                      : 'opacity-50'
                 }`}
-                style={{
-                  borderColor: activeTier ? tier.border : undefined,
-                }}
               >
-                <RankCrest emblem={tierEmblem} size={34} dimmed={!reached && !activeTier} />
+                <RankCrest emblem={tierEmblem} size={32} dimmed={!reached && !activeTier} />
                 <span
-                  className={`mt-1 text-[8.5px] font-bold whitespace-nowrap ${
-                    activeTier ? 'text-white' : reached ? 'text-slate-300' : 'text-slate-600'
+                  className={`mt-1 text-[9.5px] font-medium whitespace-nowrap ${
+                    activeTier ? 'text-[#f4f4f5] font-semibold' : reached ? 'text-[#b4b4bc]' : 'text-[#666670]'
                   }`}
                 >
                   {tier.shortLabel}
@@ -927,81 +802,105 @@ export function RankShowcaseTab({
         </div>
       </section>
 
-      {/* Separate Infinite Level & 20x~50x Count-Only Box */}
-      <section className="rounded-xl border border-white/[0.1] bg-[#070b12] p-2.5 space-y-2">
-        <div className="flex items-center justify-between">
-          <div>
-            <div className="text-[10.5px] font-bold text-slate-200">누적 레벨 (강등 없음)</div>
-            <div className="text-[9px] text-slate-500">5~50배 돌파 횟수 영구 합산</div>
-          </div>
-          <div className="text-right">
-            <span className="font-mono-num text-[21px] leading-none font-black text-white">
-              Lv.{level}
-            </span>
-            <div className="font-mono-num text-[9px] text-slate-400 mt-0.5">
-              총 {track.promotions}회
+      {/* Infinite Cumulative Level Sheet */}
+      <section>
+        <h3 className="px-1 pb-2 text-[11.5px] font-semibold text-[#e4e4e7]">
+          누적 레벨 (강등 없음)
+        </h3>
+        <div className="rounded-2xl bg-[#0f0f12] p-4 space-y-3">
+          <div className="flex items-center justify-between">
+            <div>
+              <div className="text-[12.5px] font-medium text-[#e4e4e7]">돌파 기록 영구 합산</div>
+              <div className="text-[10.5px] text-[#8a8a93]">5–50배 달성 횟수 누적</div>
+            </div>
+            <div className="text-right">
+              <div className="font-mono-num text-[26px] leading-none font-bold tracking-[-0.03em] text-[#f4f4f5]">
+                Lv.{level}
+              </div>
+              <div className="mt-1 font-mono-num text-[10px] text-[#8a8a93]">
+                총 {track.promotions}회
+              </div>
             </div>
           </div>
-        </div>
 
-        <div className="grid grid-cols-5 gap-1">
-          {([5, 10] as const).map((tierLev) => {
-            const count = track.byTier[tierLev] || 0;
-            return (
-              <div
-                key={tierLev}
-                className="rounded-lg border border-emerald-400/25 bg-emerald-500/[0.06] px-1 py-1 text-center font-mono-num"
-              >
-                <div className="text-[9px] font-bold text-emerald-300">{tierLev}x</div>
-                <div
-                  className={`text-[12px] font-extrabold ${
-                    count > 0 ? 'text-white' : 'text-slate-600'
-                  }`}
-                >
-                  {count}
+          <div className="grid grid-cols-5 gap-1.5 pt-2 border-t border-white/[0.06] text-center font-mono-num">
+            {([5, 10] as const).map((tierLev) => {
+              const count = track.byTier[tierLev] || 0;
+              return (
+                <div key={tierLev} className="rounded-xl bg-[#193026]/70 py-2">
+                  <div className="text-[10px] font-semibold text-[#26d9a2]">{tierLev}x</div>
+                  <div
+                    className={`mt-0.5 text-[14px] font-bold ${
+                      count > 0 ? 'text-[#f4f4f5]' : 'text-[#666670]'
+                    }`}
+                  >
+                    {count}
+                  </div>
                 </div>
-                <div className="font-sans text-[7px] text-emerald-200/75">LP+Lv</div>
-              </div>
-            );
-          })}
-          {COUNT_ONLY_LEVERAGES.map((tierLev) => {
-            const count = track.byTier[tierLev] || 0;
-            return (
-              <div
-                key={tierLev}
-                className="rounded-lg border border-white/[0.08] bg-white/[0.02] px-1 py-1 text-center font-mono-num"
-              >
-                <div className="text-[9px] font-bold text-slate-300">{tierLev}x</div>
-                <div
-                  className={`text-[12px] font-extrabold ${
-                    count > 0 ? 'text-white' : 'text-slate-600'
-                  }`}
-                >
-                  {count}
+              );
+            })}
+            {COUNT_ONLY_LEVERAGES.map((tierLev) => {
+              const count = track.byTier[tierLev] || 0;
+              return (
+                <div key={tierLev} className="rounded-xl bg-[#1a1a1e] py-2">
+                  <div className="text-[10px] font-medium text-[#b4b4bc]">{tierLev}x</div>
+                  <div
+                    className={`mt-0.5 text-[14px] font-bold ${
+                      count > 0 ? 'text-[#f4f4f5]' : 'text-[#666670]'
+                    }`}
+                  >
+                    {count}
+                  </div>
                 </div>
-                <div className="font-sans text-[7px] text-slate-500">횟수만</div>
-              </div>
-            );
-          })}
+              );
+            })}
+          </div>
         </div>
       </section>
 
-      {/* Subtle Reset Control */}
-      <div className="pt-1 border-t border-white/[0.06] flex items-center justify-between gap-2">
-        <span className="text-[9px] text-slate-500 leading-snug">
-          티어·LP는 5·10배로 변동, 레벨(횟수)은 영구 누적됩니다.
+      {/* Compact SFX Audition Row (BGM/SFX volume sliders live in 메뉴 tab) */}
+      <section>
+        <h3 className="px-1 pb-2 text-[11.5px] font-semibold text-[#e4e4e7]">
+          효과음 미리듣기
+        </h3>
+        <div className="grid grid-cols-5 gap-1.5">
+          {(
+            [
+              {label: '물방울', fn: () => playWaterDropSound(true)},
+              {label: '보물', fn: () => playWinSound('S+')},
+              {label: '펜타', fn: () => playStreakSound(5)},
+              {label: '승급', fn: () => playPromoFanfare()},
+              {label: '청산', fn: () => playLossSound(true)},
+            ] as const
+          ).map((item) => (
+            <button
+              key={item.label}
+              type="button"
+              onClick={() => playPreview(item.fn)}
+              className="h-8 rounded-full bg-[#0f0f12] text-[10.5px] font-medium text-[#e4e4e7] hover:bg-[#222732] cursor-pointer transition-colors truncate"
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+      </section>
+
+      {/* Quiet Reset Footer */}
+      <div className="flex items-center justify-between gap-3 border-t border-white/[0.06] pt-3 pb-1">
+        <span className="text-[10px] text-[#666670] leading-snug">
+          음량 조절은 메뉴 탭에서 변경할 수 있습니다.
         </span>
         <button
           type="button"
           onClick={handleReset}
           onBlur={() => setConfirmReset(false)}
-          className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-1 text-[9.5px] font-semibold whitespace-nowrap cursor-pointer ${
+          className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-[10.5px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
             confirmReset
-              ? 'border-[#ff3855]/60 bg-[#ff3855]/18 text-rose-100'
-              : 'border-white/[0.09] bg-transparent text-slate-400 hover:bg-white/[0.05] hover:text-slate-200'
+              ? 'bg-[#ff6b81] text-[#3e0b09]'
+              : 'bg-[#0f0f12] text-[#b4b4bc] hover:bg-[#222732] hover:text-white'
           }`}
         >
-          <RotateCcw className="w-2.5 h-2.5" />
+          <RotateCcw className="w-3 h-3" />
           {confirmReset ? '다시 눌러 초기화' : '초기화'}
         </button>
       </div>
@@ -1068,7 +967,7 @@ function SingleRankHudCard({
               {track.lastLpDelta !== null && (
                 <span
                   className={`font-mono-num text-[11px] font-bold ${
-                    track.lastLpDelta >= 0 ? 'text-[#00e68a]' : 'text-[#ff3855]'
+                    track.lastLpDelta >= 0 ? 'text-[#00c087]' : 'text-[#f6465d]'
                   }`}
                 >
                   ({track.lastLpDelta >= 0 ? `+${track.lastLpDelta}` : track.lastLpDelta})

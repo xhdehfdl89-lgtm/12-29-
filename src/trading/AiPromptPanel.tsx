@@ -1,19 +1,26 @@
-import {useEffect, useMemo, useState} from 'react';
+import {type ReactNode, useEffect, useMemo, useState} from 'react';
 import {
   Bell,
   BellOff,
   Check,
+  ChevronRight,
   Copy,
   Download,
   Eye,
   FileDown,
   Keyboard,
+  List,
   LocateFixed,
   MessageSquarePlus,
+  Music,
+  Play,
+  RotateCcw,
   SlidersHorizontal,
   Sparkles,
   TrendingUp,
   Trophy,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import {
@@ -42,9 +49,39 @@ import {
   getLevelFromPromotions,
   useRankProgress,
 } from './rankStore';
+import {
+  BGM_SYNC_EVENT,
+  getBgmVolume,
+  isBgmMuted,
+  setBgmMuted,
+  setBgmVolume,
+  toggleBgmMuted,
+  unlockBgmOnGesture,
+} from './gameBgm';
+import {
+  getSfxVolume,
+  isSfxMuted,
+  setSfxMuted,
+  setSfxVolume,
+  toggleSfxMuted,
+} from './gameSounds';
 
 export type DataScopeMode = 'recent100' | 'recent200' | 'recent300' | 'all';
-export type RightWingTab = 'level' | 'menu' | 'ai';
+export type RightWingTab = 'trades' | 'level' | 'menu' | 'ai';
+
+export interface WingSymbolOption {
+  sym: string;
+  label: string;
+  title?: string;
+  gold?: boolean;
+}
+
+export interface WingAutoRaiseSlState {
+  enabled: boolean;
+  unit: 'roe' | '1x';
+  triggerPct: number;
+  lockPct: number;
+}
 
 export interface WingMenuActions {
   maMode: string;
@@ -63,6 +100,33 @@ export interface WingMenuActions {
   activePlayMode: 'game' | 'failReview' | 'live' | 'review';
   isFullscreen?: boolean;
   onToggleFullscreen?: () => void;
+  // Relocated chart header controls
+  modeTf?: '1h' | '4h' | '1d';
+  onSwitchModeTf?: (tf: '1h' | '4h' | '1d') => void;
+  symLock?: string;
+  symOptions?: WingSymbolOption[];
+  onSelectSymLock?: (sym: string) => void;
+  gameTfMix?: boolean;
+  onToggleGameTfMix?: () => void;
+  autoLock5m?: boolean;
+  inLockWindow?: boolean;
+  onToggleAutoLock5m?: () => void;
+  onQuickLock5m?: (tf: '1h' | '4h') => void;
+  isGameMode?: boolean;
+  isReviewMode?: boolean;
+  trailEnabled?: boolean;
+  onSetTrailEnabled?: (enabled: boolean) => void;
+  trailPresetLabel?: string;
+  trailSummary?: string;
+  hasNextSetTrail?: boolean;
+  nextSetTrailLabel?: string;
+  onOpenTrailModal?: () => void;
+  autoRaiseSl?: WingAutoRaiseSlState;
+  onUpdateAutoRaiseSl?: (patch: Partial<WingAutoRaiseSlState>) => void;
+  spaceStep?: number;
+  onChangeSpaceStep?: (n: number) => void;
+  liveLev?: number;
+  onChangeLiveLev?: (lev: number) => boolean | void;
 }
 
 const MIN_STAT_TRADES = 100;
@@ -88,6 +152,8 @@ interface AiPromptPanelProps {
   levelFocusMode?: RankGameMode;
   onLevelFocusModeChange?: (mode: RankGameMode) => void;
   wingActions?: WingMenuActions;
+  tradesContent?: ReactNode;
+  tradesCountLabel?: string;
 }
 
 const CAT_TABS: {id: ExportCategory; label: string}[] = [
@@ -107,7 +173,7 @@ async function copyTextSafe(text: string): Promise<boolean> {
       await navigator.clipboard.writeText(text);
       return true;
     } catch {
-      // fall through to legacy textarea copy
+      // fall through
     }
   }
   try {
@@ -127,6 +193,56 @@ async function copyTextSafe(text: string): Promise<boolean> {
   }
 }
 
+/** Material 3 Dark Expressive Switch */
+function M3Switch({
+  checked,
+  onChange,
+  label,
+}: {
+  checked: boolean;
+  onChange: () => void;
+  label: string;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      onClick={onChange}
+      className={`relative inline-flex h-[24px] w-[42px] shrink-0 items-center rounded-full transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e4e4e7]/70 ${
+        checked ? 'bg-[#e4e4e7]' : 'bg-[#26262b]'
+      }`}
+    >
+      <span
+        className={`pointer-events-none block rounded-full transition-transform duration-150 ease-out ${
+          checked
+            ? 'h-[18px] w-[18px] translate-x-[21px] bg-[#09090b]'
+            : 'h-[14px] w-[14px] translate-x-[5px] bg-[#8a8a93]'
+        }`}
+      />
+    </button>
+  );
+}
+
+/** Clean M3 section title (quiet unboxed label) */
+function SectionLabel({
+  children,
+  trailing,
+}: {
+  children: ReactNode;
+  trailing?: ReactNode;
+}) {
+  return (
+    <div className="flex items-center justify-between px-1 pb-2 pt-0.5">
+      <h3 className="text-[11.5px] font-semibold tracking-[0.01em] text-[#e4e4e7]">
+        {children}
+      </h3>
+      {trailing}
+    </div>
+  );
+}
+
 export function AiPromptPanel({
   open,
   onClose,
@@ -140,8 +256,10 @@ export function AiPromptPanel({
   levelFocusMode,
   onLevelFocusModeChange,
   wingActions,
+  tradesContent,
+  tradesCountLabel,
 }: AiPromptPanelProps) {
-  const [internalTab, setInternalTab] = useState<RightWingTab>('level');
+  const [internalTab, setInternalTab] = useState<RightWingTab>('menu');
   const [internalLevelMode, setInternalLevelMode] = useState<RankGameMode>('game');
   const currentTab: RightWingTab = activeTab ?? internalTab;
   const setCurrentTab = (next: RightWingTab) => {
@@ -153,12 +271,27 @@ export function AiPromptPanel({
     if (onLevelFocusModeChange) onLevelFocusModeChange(next);
     else setInternalLevelMode(next);
   };
+
   const rankProgress = useRankProgress();
   const activeRankTrack = rankProgress[currentLevelMode];
   const activeRankLv = getLevelFromPromotions(activeRankTrack.promotions);
   const activeEmblem = getEmblemByIndex(activeRankTrack.emblemTierIdx);
   const activeLpInfo = getApexTargetInfo(activeRankTrack.emblemTierIdx, activeRankTrack.lp);
-  void activeRankLv;
+
+  // Audio state synced with global BGM & SFX stores
+  const [bgmMuted, setBgmMutedState] = useState(() => isBgmMuted());
+  const [bgmVol, setBgmVol] = useState(() => Math.round(getBgmVolume() * 100));
+  const [sfxMuted, setSfxMutedState] = useState(() => isSfxMuted());
+  const [sfxVol, setSfxVol] = useState(() => Math.round(getSfxVolume() * 100));
+
+  useEffect(() => {
+    const syncBgm = () => {
+      setBgmMutedState(isBgmMuted());
+      setBgmVol(Math.round(getBgmVolume() * 100));
+    };
+    window.addEventListener(BGM_SYNC_EVENT, syncBgm);
+    return () => window.removeEventListener(BGM_SYNC_EVENT, syncBgm);
+  }, []);
 
   const [cat, setCat] = useState<ExportCategory>('all');
   const [tone, setTone] = useState<AiPromptTone>('action');
@@ -169,6 +302,14 @@ export function AiPromptPanel({
   const [copiedId, setCopiedId] = useState<AiPromptTopicId | null>(null);
   const [previewTopic, setPreviewTopic] = useState<AiPromptTopicId | null>(null);
   const [previewChunkIdx, setPreviewChunkIdx] = useState<number>(0);
+  const [levInput, setLevInput] = useState<string>(() => String(wingActions?.liveLev || 10));
+
+  useEffect(() => {
+    if (wingActions?.liveLev != null) {
+      setLevInput(String(wingActions.liveLev));
+    }
+  }, [wingActions?.liveLev]);
+
   const [splitState, setSplitState] = useState<{
     title: string;
     topicId: AiPromptTopicId;
@@ -235,9 +376,9 @@ export function AiPromptPanel({
   }, [scopeMode]);
 
   const scopeButtonList: {id: DataScopeMode; label: string}[] = [
-    {id: 'recent100', label: '최근 100'},
-    {id: 'recent200', label: '최근 200'},
-    {id: 'recent300', label: '최근 300'},
+    {id: 'recent100', label: '100'},
+    {id: 'recent200', label: '200'},
+    {id: 'recent300', label: '300'},
     {id: 'all', label: '전체'},
   ];
 
@@ -405,88 +546,114 @@ export function AiPromptPanel({
     <>
       <aside
         aria-label="오른쪽 통합 메뉴 패널"
-        className="flex h-full w-[304px] shrink-0 flex-col border-l border-white/[0.08] bg-[#090d14] text-[#eef2f7] select-none"
+        className="flex h-full w-[336px] shrink-0 flex-col border-l border-white/[0.08] bg-[#09090b] text-[#e4e4e7] select-none"
       >
-        {/* Header */}
-        <div className="flex h-[41px] shrink-0 items-center justify-between border-b border-white/[0.08] bg-[#0b1019] px-3">
-          <div className="flex items-center gap-2 min-w-0">
-            {currentTab === 'level' && <RankCrest emblem={activeEmblem} size={22} />}
-            <span className="text-[12px] font-bold tracking-[-0.015em] text-[#eef2f7] whitespace-nowrap truncate">
-              {currentTab === 'level'
-                ? '계급장 · 누적 레벨'
-                : currentTab === 'menu'
-                  ? '차트 메뉴 · 저장'
-                  : 'AI 질문 복사'}
-            </span>
-            {currentTab === 'ai' && (
-              <span
-                className="font-mono-num text-[10px] text-[#38bdf8] font-semibold whitespace-nowrap"
-                title={`전체 ${totalInCat}건 중 ${selectedCount}건 제출`}
-              >
-                {selectedCount}건
-              </span>
-            )}
-            <span
-              className="font-mono-num text-[10px] font-extrabold whitespace-nowrap"
-              style={{color: activeEmblem.accentSoft}}
-              title={`${activeEmblem.name} ${activeRankTrack.lp}${activeLpInfo.targetLp ? ` / ${activeLpInfo.targetLp}` : ''} LP`}
-            >
-              {activeEmblem.shortName} · {activeRankTrack.lp}
-              {activeLpInfo.targetLp ? `/${activeLpInfo.targetLp}` : ''}LP
-            </span>
+        {/* Google Material 3 Clean Header */}
+        <div className="flex h-[52px] shrink-0 items-center justify-between px-4">
+          <div className="flex items-center gap-2.5 min-w-0">
+            {currentTab === 'level' && <RankCrest emblem={activeEmblem} size={24} />}
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 leading-tight">
+                <h2 className="text-[14px] font-semibold tracking-[-0.015em] text-[#f4f4f5] whitespace-nowrap truncate">
+                  {currentTab === 'trades'
+                    ? '매매 목록'
+                    : currentTab === 'level'
+                      ? '계급장 · 레벨'
+                      : currentTab === 'menu'
+                        ? '메뉴 · 설정'
+                        : 'AI 질문'}
+                </h2>
+                {currentTab === 'trades' && tradesCountLabel && (
+                  <span className="font-mono-num text-[11px] font-medium text-[#8a8a93]">
+                    {tradesCountLabel}
+                  </span>
+                )}
+                {currentTab === 'ai' && (
+                  <span
+                    className="font-mono-num text-[11px] font-medium text-[#e4e4e7]"
+                    title={`전체 ${totalInCat}건 중 ${selectedCount}건 제출`}
+                  >
+                    {selectedCount}건
+                  </span>
+                )}
+              </div>
+              <div className="mt-0.5 flex items-center gap-1.5 text-[10.5px] font-mono-num text-[#8a8a93] whitespace-nowrap">
+                <span style={{color: activeEmblem.accentSoft}} className="font-semibold">
+                  {activeEmblem.shortName}
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  {activeRankTrack.lp}
+                  {activeLpInfo.targetLp ? `/${activeLpInfo.targetLp}` : ''} LP
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>Lv.{activeRankLv}</span>
+              </div>
+            </div>
           </div>
+
           <button
             type="button"
             onClick={onClose}
-            title="오른쪽 패널 접기"
-            aria-label="오른쪽 패널 접기"
-            className="inline-flex h-6 w-6 items-center justify-center rounded-md text-slate-400 hover:bg-white/[0.07] hover:text-white cursor-pointer"
+            title="패널 닫기"
+            aria-label="통합 패널 닫기"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-full text-[#8a8a93] hover:bg-white/[0.08] hover:text-[#f4f4f5] transition-colors cursor-pointer"
           >
-            <X className="w-3.5 h-3.5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* 3-Tab Switcher: 레벨 | 메뉴 | AI 질문 */}
-        <div className="shrink-0 border-b border-white/[0.08] bg-[#070b12] px-2.5 py-1.5">
-          <div
-            role="tablist"
-            aria-label="오른쪽 패널 탭"
-            className="grid grid-cols-3 gap-1 rounded-lg border border-white/[0.08] bg-[#05080d] p-0.5"
-          >
-            {(
-              [
-                {id: 'level' as RightWingTab, label: '레벨', Icon: Trophy},
-                {id: 'menu' as RightWingTab, label: '메뉴', Icon: SlidersHorizontal},
-                {id: 'ai' as RightWingTab, label: 'AI 질문', Icon: Sparkles},
-              ] as const
-            ).map(({id, label, Icon}) => {
-              const active = currentTab === id;
-              return (
-                <button
-                  key={id}
-                  role="tab"
-                  type="button"
-                  aria-selected={active}
-                  onClick={() => setCurrentTab(id)}
-                  className={`inline-flex h-7 items-center justify-center gap-1.5 rounded-md text-[11px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
-                    active
-                      ? id === 'level'
-                        ? 'bg-amber-500/18 text-amber-100 border border-amber-400/45'
-                        : id === 'menu'
-                          ? 'bg-emerald-500/16 text-emerald-100 border border-emerald-400/40'
-                          : 'bg-[#38bdf8]/20 text-[#e0f2fe] border border-[#38bdf8]/45'
-                      : 'border border-transparent text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'
-                  }`}
-                >
-                  <Icon className="w-3.5 h-3.5 shrink-0" />
-                  <span>{label}</span>
-                </button>
-              );
-            })}
-          </div>
+        {/* Google Material 3 Bottom-Indicator Navigation Tabs */}
+        <div
+          role="tablist"
+          aria-label="통합 패널 탭"
+          className="grid shrink-0 grid-cols-4 border-b border-white/[0.08] px-2"
+        >
+          {(
+            [
+              {id: 'trades' as RightWingTab, label: '목록', Icon: List},
+              {id: 'level' as RightWingTab, label: '레벨', Icon: Trophy},
+              {id: 'menu' as RightWingTab, label: '메뉴', Icon: SlidersHorizontal},
+              {id: 'ai' as RightWingTab, label: 'AI 질문', Icon: Sparkles},
+            ] as const
+          ).map(({id, label, Icon}) => {
+            const active = currentTab === id;
+            return (
+              <button
+                key={id}
+                role="tab"
+                type="button"
+                aria-selected={active}
+                onClick={() => setCurrentTab(id)}
+                className={`relative flex h-11 flex-col items-center justify-center gap-0.5 text-[11px] font-medium whitespace-nowrap cursor-pointer transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#e4e4e7]/60 ${
+                  active ? 'text-[#e4e4e7]' : 'text-[#8a8a93] hover:text-[#e4e4e7]'
+                }`}
+              >
+                <Icon className="w-[15px] h-[15px] shrink-0" />
+                <span className={active ? 'font-semibold' : ''}>{label}</span>
+                {active && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute bottom-0 left-1/2 h-[2.5px] w-10 -translate-x-1/2 rounded-t-full bg-[#e4e4e7]"
+                  />
+                )}
+              </button>
+            );
+          })}
         </div>
 
-        {/* Tab 1: Level & LoL-style Crest Showcase */}
+        {/* Tab 0: Unified Trade List */}
+        {currentTab === 'trades' && (
+          <div className="flex flex-1 min-h-0 flex-col overflow-hidden bg-[#09090b]">
+            {tradesContent ?? (
+              <div className="py-12 text-center text-[12px] text-[#8a8a93]">
+                연결된 매매 목록이 없습니다.
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Tab 1: Level & Crest Showcase */}
         {currentTab === 'level' && (
           <RankShowcaseTab
             focusMode={currentLevelMode}
@@ -497,516 +664,970 @@ export function AiPromptPanel({
           />
         )}
 
-        {/* Tab 2: Reorganized Chart Menus & File Save */}
+        {/* Tab 2: Google Settings-Style Menu */}
         {currentTab === 'menu' && (
-          <div className="flex flex-1 min-h-0 flex-col overflow-y-auto px-3 py-3 space-y-3.5">
+          <div className="flex flex-1 min-h-0 flex-col overflow-y-auto px-4 py-4 space-y-5">
             {wingActions ? (
               <>
-                {/* Group 1: Chart Display */}
-                <section className="space-y-1.5">
-                  <div className="px-0.5 text-[10.5px] font-bold text-slate-300">차트 표시</div>
-                  <div className="space-y-1.5">
+                {/* Primary Play Action Pair */}
+                <section>
+                  <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
-                      onClick={wingActions.onToggleMa200}
-                      aria-pressed={wingActions.maMode === '200'}
-                      className={`flex w-full items-center justify-between rounded-lg border px-2.5 py-2 text-left cursor-pointer transition-colors ${
-                        wingActions.maMode === '200'
-                          ? 'border-white/55 bg-white/[0.11] text-white'
-                          : 'border-white/[0.08] bg-white/[0.025] text-slate-200 hover:bg-white/[0.055]'
+                      onClick={wingActions.onStartGame}
+                      aria-pressed={wingActions.activePlayMode === 'game'}
+                      className={`inline-flex h-10 items-center justify-center gap-1.5 rounded-full px-4 text-[12.5px] font-semibold whitespace-nowrap cursor-pointer transition-colors duration-150 ${
+                        wingActions.activePlayMode === 'game'
+                          ? 'bg-[#e4e4e7] text-[#09090b]'
+                          : 'bg-[#1a1a1e] text-[#e4e4e7] hover:bg-[#2a3140]'
                       }`}
                     >
-                      <span className="inline-flex items-center gap-2 text-[11px] font-semibold">
-                        <TrendingUp className="w-3.5 h-3.5 text-slate-300" />
-                        200일선 단독 표시
-                      </span>
-                      <span
-                        className={`font-mono-num text-[10px] font-bold ${
-                          wingActions.maMode === '200' ? 'text-white' : 'text-slate-500'
-                        }`}
-                      >
-                        {wingActions.maMode === '200' ? 'ON' : 'OFF'}
-                      </span>
+                      <Play className="w-3.5 h-3.5 fill-current" />
+                      랜덤 게임 (Q)
                     </button>
+                    <button
+                      type="button"
+                      onClick={wingActions.onStartFailReview}
+                      aria-pressed={wingActions.activePlayMode === 'failReview'}
+                      className={`inline-flex h-10 items-center justify-center gap-1.5 rounded-full px-4 text-[12.5px] font-semibold whitespace-nowrap cursor-pointer transition-colors duration-150 ${
+                        wingActions.activePlayMode === 'failReview'
+                          ? 'bg-[#f5c451] text-[#3c2d00]'
+                          : 'bg-[#1a1a1e] text-[#e4e4e7] hover:bg-[#2a3140]'
+                      }`}
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      복습 (R)
+                      {wingActions.failedCount > 0 && (
+                        <span className="font-mono-num text-[11px] opacity-80">
+                          {wingActions.failedCount}
+                        </span>
+                      )}
+                    </button>
+                  </div>
+                </section>
 
-                    <button
-                      type="button"
-                      onClick={wingActions.onToggleAlarm}
-                      aria-pressed={wingActions.alarmOn}
-                      className={`flex w-full items-center justify-between rounded-lg border px-2.5 py-2 text-left cursor-pointer transition-colors ${
-                        wingActions.alarmOn
-                          ? 'border-amber-400/55 bg-amber-500/15 text-amber-100'
-                          : 'border-white/[0.08] bg-white/[0.025] text-slate-200 hover:bg-white/[0.055]'
-                      }`}
-                    >
-                      <span className="inline-flex items-center gap-2 text-[11px] font-semibold">
-                        {wingActions.alarmOn ? (
-                          <Bell className="w-3.5 h-3.5 text-amber-300" />
-                        ) : (
-                          <BellOff className="w-3.5 h-3.5 text-slate-400" />
+                {/* Audio Mixer Sheet (BGM + SFX) */}
+                <section>
+                  <SectionLabel>사운드</SectionLabel>
+                  <div className="rounded-2xl bg-[#0f0f12] divide-y divide-white/[0.06]">
+                    <div className="px-3.5 py-3 space-y-2">
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <Music
+                            className={`w-4 h-4 shrink-0 ${bgmMuted ? 'text-[#666670]' : 'text-[#e4e4e7]'}`}
+                          />
+                          <div className="min-w-0">
+                            <div className="text-[12.5px] font-medium text-[#e4e4e7]">
+                              배경음악 (BGM)
+                            </div>
+                            <div className="text-[10.5px] text-[#8a8a93]">
+                              게임 진행 중 자동 재생 · {bgmMuted ? '음소거' : `${bgmVol}%`}
+                            </div>
+                          </div>
+                        </div>
+                        <M3Switch
+                          checked={!bgmMuted}
+                          label="배경음악 켜기/끄기"
+                          onChange={() => {
+                            const next = toggleBgmMuted();
+                            setBgmMutedState(next);
+                            if (!next) unlockBgmOnGesture();
+                          }}
+                        />
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={bgmMuted ? 0 : bgmVol}
+                        aria-label="배경음악 볼륨"
+                        onChange={(ev) => {
+                          const v = Number(ev.target.value);
+                          setBgmVol(v);
+                          setBgmVolume(v / 100);
+                          if (v > 0 && bgmMuted) {
+                            setBgmMuted(false);
+                            setBgmMutedState(false);
+                          }
+                          unlockBgmOnGesture();
+                        }}
+                        className="h-1.5 w-full cursor-pointer appearance-none rounded-full bg-[#26262b] accent-[#e4e4e7]"
+                      />
+                    </div>
+
+                    <div className="px-3.5 py-3 space-y-2">
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          {sfxMuted ? (
+                            <VolumeX className="w-4 h-4 shrink-0 text-[#666670]" />
+                          ) : (
+                            <Volume2 className="w-4 h-4 shrink-0 text-[#e4e4e7]" />
+                          )}
+                          <div className="min-w-0">
+                            <div className="text-[12.5px] font-medium text-[#e4e4e7]">
+                              효과음 (SFX)
+                            </div>
+                            <div className="text-[10.5px] text-[#8a8a93]">
+                              체결 · LP 변화 알림음 · {sfxMuted ? '음소거' : `${sfxVol}%`}
+                            </div>
+                          </div>
+                        </div>
+                        <M3Switch
+                          checked={!sfxMuted}
+                          label="효과음 켜기/끄기"
+                          onChange={() => {
+                            const next = toggleSfxMuted();
+                            setSfxMutedState(next);
+                          }}
+                        />
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={sfxMuted ? 0 : sfxVol}
+                        aria-label="효과음 볼륨"
+                        onChange={(ev) => {
+                          const v = Number(ev.target.value);
+                          setSfxVol(v);
+                          setSfxVolume(v / 100);
+                          if (v > 0 && sfxMuted) {
+                            setSfxMuted(false);
+                            setSfxMutedState(false);
+                          }
+                        }}
+                        className="h-1.5 w-full cursor-pointer appearance-none rounded-full bg-[#26262b] accent-[#e4e4e7]"
+                      />
+                    </div>
+                  </div>
+                </section>
+
+                {/* Timeframe & Symbol Sheet */}
+                <section>
+                  <SectionLabel
+                    trailing={
+                      wingActions.symLock ? (
+                        <span className="font-mono-num text-[10.5px] text-[#8a8a93]">
+                          {wingActions.symLock === 'ALL'
+                            ? '전체 종목'
+                            : `${wingActions.symLock.replace('USDT', '')} 고정`}
+                        </span>
+                      ) : null
+                    }
+                  >
+                    차트 · 종목 설정
+                  </SectionLabel>
+                  <div className="rounded-2xl bg-[#0f0f12] divide-y divide-white/[0.06]">
+                    {wingActions.onSwitchModeTf && (
+                      <div className="p-3.5 space-y-2">
+                        <div className="text-[12px] font-medium text-[#e4e4e7]">시간봉 모드</div>
+                        <div className="grid grid-cols-3 gap-1 rounded-full bg-[#09090b] p-1">
+                          {(
+                            [
+                              {id: '1h', label: '1시간봉'},
+                              {id: '4h', label: '4시간봉'},
+                              {id: '1d', label: '일봉'},
+                            ] as const
+                          ).map((tf) => {
+                            const active = wingActions.modeTf === tf.id;
+                            return (
+                              <button
+                                key={tf.id}
+                                type="button"
+                                aria-pressed={active}
+                                onClick={() => wingActions.onSwitchModeTf?.(tf.id)}
+                                className={`h-8 rounded-full text-[11.5px] font-semibold cursor-pointer transition-colors duration-150 ${
+                                  active
+                                    ? 'bg-[#2a384e] text-[#c2e7ff]'
+                                    : 'text-[#8a8a93] hover:text-[#e4e4e7]'
+                                }`}
+                              >
+                                {tf.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {wingActions.symOptions && wingActions.onSelectSymLock && (
+                      <div className="p-3.5 space-y-2">
+                        <div className="text-[12px] font-medium text-[#e4e4e7]">종목 고정</div>
+                        <div className="grid grid-cols-4 gap-1.5">
+                          {wingActions.symOptions.map((opt) => {
+                            const active = wingActions.symLock === opt.sym;
+                            return (
+                              <button
+                                key={opt.sym}
+                                type="button"
+                                aria-pressed={active}
+                                title={opt.title}
+                                onClick={() => wingActions.onSelectSymLock?.(opt.sym)}
+                                className={`h-8 rounded-lg text-[11px] font-semibold whitespace-nowrap cursor-pointer transition-colors duration-150 ${
+                                  active
+                                    ? opt.gold
+                                      ? 'bg-[#4f3d14] text-[#f5c451]'
+                                      : 'bg-[#2a384e] text-[#c2e7ff]'
+                                    : 'bg-[#1a1a1e] text-[#b4b4bc] hover:bg-[#272e3a] hover:text-white'
+                                }`}
+                              >
+                                {opt.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {wingActions.onToggleGameTfMix && (
+                      <div className="flex items-center justify-between gap-3 px-3.5 py-3">
+                        <div className="min-w-0">
+                          <div className="text-[12.5px] font-medium text-[#e4e4e7]">
+                            시간봉 다양화
+                          </div>
+                          <div className="text-[10.5px] text-[#8a8a93]">
+                            {wingActions.gameTfMix ? '15m~1d 매 판 섞기' : '선택 시간봉 고정'}
+                          </div>
+                        </div>
+                        <M3Switch
+                          checked={!!wingActions.gameTfMix}
+                          label="랜덤게임 시간봉 다양화"
+                          onChange={wingActions.onToggleGameTfMix}
+                        />
+                      </div>
+                    )}
+
+                    {(wingActions.onToggleAutoLock5m || wingActions.onQuickLock5m) && (
+                      <div className="px-3.5 py-3 space-y-2.5">
+                        {wingActions.onToggleAutoLock5m && (
+                          <div className="flex items-center justify-between gap-3">
+                            <div className="min-w-0">
+                              <div className="text-[12.5px] font-medium text-[#e4e4e7]">
+                                마감 5분전 자동고정
+                              </div>
+                              <div className="text-[10.5px] text-[#8a8a93]">
+                                캔들 마감 직전 최신 차트로 복귀
+                              </div>
+                            </div>
+                            <M3Switch
+                              checked={!!wingActions.autoLock5m}
+                              label="마감 5분전 자동고정"
+                              onChange={wingActions.onToggleAutoLock5m}
+                            />
+                          </div>
                         )}
-                        그림 터치 알람
-                      </span>
-                      <span
-                        className={`font-mono-num text-[10px] font-bold ${
-                          wingActions.alarmOn ? 'text-amber-300' : 'text-slate-500'
-                        }`}
-                      >
-                        {wingActions.alarmOn ? 'ON' : 'OFF'}
-                      </span>
-                    </button>
+                        {wingActions.onQuickLock5m && (
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => wingActions.onQuickLock5m?.('1h')}
+                              aria-pressed={wingActions.autoLock5m && wingActions.modeTf === '1h'}
+                              className={`h-8 rounded-full text-[11px] font-semibold cursor-pointer transition-colors ${
+                                wingActions.autoLock5m && wingActions.modeTf === '1h'
+                                  ? wingActions.inLockWindow
+                                    ? 'bg-[#4f3d14] text-[#f5c451]'
+                                    : 'bg-[#2a384e] text-[#c2e7ff]'
+                                  : 'bg-[#1a1a1e] text-[#b4b4bc] hover:bg-[#272e3a]'
+                              }`}
+                            >
+                              1시간 마감5분전
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => wingActions.onQuickLock5m?.('4h')}
+                              aria-pressed={wingActions.autoLock5m && wingActions.modeTf === '4h'}
+                              className={`h-8 rounded-full text-[11px] font-semibold cursor-pointer transition-colors ${
+                                wingActions.autoLock5m && wingActions.modeTf === '4h'
+                                  ? wingActions.inLockWindow
+                                    ? 'bg-[#4f3d14] text-[#f5c451]'
+                                    : 'bg-[#2a384e] text-[#c2e7ff]'
+                                  : 'bg-[#1a1a1e] text-[#b4b4bc] hover:bg-[#272e3a]'
+                              }`}
+                            >
+                              4시간 마감5분전
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </section>
+
+                {/* Trade Execution Sheet */}
+                <section>
+                  <SectionLabel>진입 · 진행</SectionLabel>
+                  <div className="rounded-2xl bg-[#0f0f12] divide-y divide-white/[0.06]">
+                    {wingActions.isGameMode && wingActions.onSetTrailEnabled && (
+                      <div className="p-3.5 space-y-2.5">
+                        <div className="grid grid-cols-2 gap-1 rounded-full bg-[#09090b] p-1">
+                          <button
+                            type="button"
+                            aria-pressed={!!wingActions.trailEnabled}
+                            onClick={() => wingActions.onSetTrailEnabled?.(true)}
+                            className={`h-8 rounded-full text-[11.5px] font-semibold cursor-pointer transition-colors ${
+                              wingActions.trailEnabled
+                                ? 'bg-[#2a384e] text-[#c2e7ff]'
+                                : 'text-[#8a8a93] hover:text-[#e4e4e7]'
+                            }`}
+                          >
+                            트레일링
+                          </button>
+                          <button
+                            type="button"
+                            aria-pressed={!wingActions.trailEnabled}
+                            onClick={() => wingActions.onSetTrailEnabled?.(false)}
+                            className={`h-8 rounded-full text-[11.5px] font-semibold cursor-pointer transition-colors ${
+                              !wingActions.trailEnabled
+                                ? 'bg-[#2a384e] text-[#c2e7ff]'
+                                : 'text-[#8a8a93] hover:text-[#e4e4e7]'
+                            }`}
+                          >
+                            수동
+                          </button>
+                        </div>
+
+                        {wingActions.trailEnabled && wingActions.onOpenTrailModal && (
+                          <button
+                            type="button"
+                            onClick={wingActions.onOpenTrailModal}
+                            className="flex w-full items-center justify-between gap-2 rounded-xl bg-[#1a1a1e] px-3 py-2.5 text-left hover:bg-[#272e3a] transition-colors cursor-pointer"
+                          >
+                            <div className="min-w-0">
+                              <div className="text-[12px] font-semibold text-[#e4e4e7] truncate">
+                                {wingActions.trailPresetLabel || '직접 설정'}
+                              </div>
+                              <div className="font-mono-num text-[10.5px] text-[#8a8a93] truncate">
+                                {wingActions.trailSummary}
+                              </div>
+                            </div>
+                            <ChevronRight className="w-4 h-4 shrink-0 text-[#8a8a93]" />
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    {wingActions.isGameMode &&
+                      !wingActions.trailEnabled &&
+                      wingActions.autoRaiseSl &&
+                      wingActions.onUpdateAutoRaiseSl && (
+                        <div className="p-3.5 space-y-2.5">
+                          <div className="flex items-center justify-between gap-3">
+                            <span className="text-[12.5px] font-medium text-[#e4e4e7]">
+                              SL 자동 올림
+                            </span>
+                            <M3Switch
+                              checked={wingActions.autoRaiseSl.enabled}
+                              label="SL 자동 올림"
+                              onChange={() =>
+                                wingActions.onUpdateAutoRaiseSl?.({
+                                  enabled: !wingActions.autoRaiseSl?.enabled,
+                                })
+                              }
+                            />
+                          </div>
+                          <div className="grid grid-cols-2 gap-1.5">
+                            {[
+                              {t: 1, l: 1, lbl: '+1% → SL+1%'},
+                              {t: 2, l: 0, lbl: '+2% → 본전'},
+                              {t: 3, l: 1, lbl: '+3% → SL+1%'},
+                              {t: 5, l: 2, lbl: '+5% → SL+2%'},
+                            ].map((pr) => (
+                              <button
+                                key={pr.lbl}
+                                type="button"
+                                onClick={() =>
+                                  wingActions.onUpdateAutoRaiseSl?.({
+                                    enabled: true,
+                                    triggerPct: pr.t,
+                                    lockPct: pr.l,
+                                  })
+                                }
+                                className={`h-8 rounded-lg text-[10.5px] font-semibold cursor-pointer transition-colors ${
+                                  wingActions.autoRaiseSl?.triggerPct === pr.t &&
+                                  wingActions.autoRaiseSl?.lockPct === pr.l
+                                    ? 'bg-[#2a384e] text-[#c2e7ff]'
+                                    : 'bg-[#1a1a1e] text-[#b4b4bc] hover:bg-[#272e3a]'
+                                }`}
+                              >
+                                {pr.lbl}
+                              </button>
+                            ))}
+                          </div>
+                          <div className="grid grid-cols-2 gap-2">
+                            <label className="block">
+                              <span className="text-[10px] text-[#8a8a93]">도달 (%)</span>
+                              <input
+                                type="number"
+                                step="0.1"
+                                min="0.1"
+                                max="100"
+                                value={wingActions.autoRaiseSl.triggerPct}
+                                onChange={(ev) => {
+                                  const v = Math.max(0.1, Math.min(100, Number(ev.target.value) || 1));
+                                  wingActions.onUpdateAutoRaiseSl?.({triggerPct: v});
+                                }}
+                                className="mt-1 h-8 w-full rounded-lg bg-[#09090b] px-2.5 font-mono-num text-[11.5px] text-[#f4f4f5] outline-none focus:ring-2 focus:ring-[#e4e4e7]/60"
+                              />
+                            </label>
+                            <label className="block">
+                              <span className="text-[10px] text-[#8a8a93]">SL 이동 (%)</span>
+                              <input
+                                type="number"
+                                step="0.1"
+                                min="-20"
+                                max="100"
+                                value={wingActions.autoRaiseSl.lockPct}
+                                onChange={(ev) => {
+                                  const v = Math.max(-20, Math.min(100, Number(ev.target.value) || 0));
+                                  wingActions.onUpdateAutoRaiseSl?.({lockPct: v});
+                                }}
+                                className="mt-1 h-8 w-full rounded-lg bg-[#09090b] px-2.5 font-mono-num text-[11.5px] text-[#f4f4f5] outline-none focus:ring-2 focus:ring-[#e4e4e7]/60"
+                              />
+                            </label>
+                          </div>
+                        </div>
+                      )}
+
+                    {wingActions.onChangeSpaceStep &&
+                      (!wingActions.isGameMode || !wingActions.trailEnabled) && (
+                        <div className="p-3.5 space-y-2">
+                          <div className="flex items-center justify-between text-[12px]">
+                            <span className="font-medium text-[#e4e4e7]">Space 진행 봉 수</span>
+                            <span className="font-mono-num font-semibold text-[#e4e4e7]">
+                              {wingActions.spaceStep || 1}봉씩
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-5 gap-1">
+                            {[1, 3, 5, 10, 20].map((n) => (
+                              <button
+                                key={n}
+                                type="button"
+                                onClick={() => wingActions.onChangeSpaceStep?.(n)}
+                                className={`h-8 rounded-lg font-mono-num text-[11px] font-semibold cursor-pointer transition-colors ${
+                                  wingActions.spaceStep === n
+                                    ? 'bg-[#2a384e] text-[#c2e7ff]'
+                                    : 'bg-[#1a1a1e] text-[#b4b4bc] hover:bg-[#272e3a]'
+                                }`}
+                              >
+                                {n}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                    {!wingActions.isGameMode &&
+                      !wingActions.isReviewMode &&
+                      wingActions.onChangeLiveLev && (
+                        <div className="p-3.5 space-y-2">
+                          <div className="flex items-center justify-between text-[12px]">
+                            <span className="font-medium text-[#e4e4e7]">지정가 예약 배율</span>
+                            <span className="font-mono-num font-semibold text-[#e4e4e7]">
+                              {wingActions.liveLev || 10}x
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-4 gap-1">
+                            {[1, 3, 5, 10, 15, 20, 30, 50, 75, 100, 125].map((lv) => (
+                              <button
+                                key={lv}
+                                type="button"
+                                onClick={() => wingActions.onChangeLiveLev?.(lv)}
+                                className={`h-7 rounded-lg font-mono-num text-[11px] font-semibold cursor-pointer transition-colors ${
+                                  wingActions.liveLev === lv
+                                    ? 'bg-[#2a384e] text-[#c2e7ff]'
+                                    : 'bg-[#1a1a1e] text-[#b4b4bc] hover:bg-[#272e3a]'
+                                }`}
+                              >
+                                {lv}x
+                              </button>
+                            ))}
+                          </div>
+                          <form
+                            onSubmit={(ev) => {
+                              ev.preventDefault();
+                              wingActions.onChangeLiveLev?.(Number(levInput));
+                            }}
+                            className="flex items-center gap-1.5"
+                          >
+                            <input
+                              type="number"
+                              min={1}
+                              max={125}
+                              step={1}
+                              value={levInput}
+                              onChange={(ev) => setLevInput(ev.target.value)}
+                              placeholder="1~125"
+                              className="h-8 w-full rounded-lg bg-[#09090b] px-2.5 font-mono-num text-[11.5px] text-[#f4f4f5] outline-none focus:ring-2 focus:ring-[#e4e4e7]/60"
+                            />
+                            <button
+                              type="submit"
+                              className="h-8 shrink-0 rounded-full bg-[#2a384e] px-3.5 text-[11px] font-semibold text-[#c2e7ff] hover:bg-[#354661] cursor-pointer"
+                            >
+                              적용
+                            </button>
+                          </form>
+                        </div>
+                      )}
+                  </div>
+                </section>
+
+                {/* Chart Display Sheet */}
+                <section>
+                  <SectionLabel>차트 표시</SectionLabel>
+                  <div className="rounded-2xl bg-[#0f0f12] divide-y divide-white/[0.06]">
+                    <div className="flex items-center justify-between gap-3 px-3.5 py-3">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <TrendingUp className="w-4 h-4 shrink-0 text-[#8a8a93]" />
+                        <span className="text-[12.5px] font-medium text-[#e4e4e7]">
+                          200일선 단독 표시
+                        </span>
+                      </div>
+                      <M3Switch
+                        checked={wingActions.maMode === '200'}
+                        label="200일선 단독 표시"
+                        onChange={wingActions.onToggleMa200}
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between gap-3 px-3.5 py-3">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        {wingActions.alarmOn ? (
+                          <Bell className="w-4 h-4 shrink-0 text-[#f5c451]" />
+                        ) : (
+                          <BellOff className="w-4 h-4 shrink-0 text-[#8a8a93]" />
+                        )}
+                        <span className="text-[12.5px] font-medium text-[#e4e4e7]">
+                          그림 터치 알람
+                        </span>
+                      </div>
+                      <M3Switch
+                        checked={wingActions.alarmOn}
+                        label="그림 터치 알람"
+                        onChange={wingActions.onToggleAlarm}
+                      />
+                    </div>
 
                     <button
                       type="button"
                       onClick={wingActions.onAlignZoom}
-                      className="flex w-full items-center justify-between rounded-lg border border-white/[0.08] bg-white/[0.025] px-2.5 py-2 text-left text-slate-200 hover:bg-white/[0.055] cursor-pointer transition-colors"
+                      className="flex w-full items-center justify-between gap-3 px-3.5 py-3 text-left hover:bg-white/[0.04] transition-colors cursor-pointer rounded-b-2xl"
                     >
-                      <span className="inline-flex items-center gap-2 text-[11px] font-semibold">
-                        <LocateFixed className="w-3.5 h-3.5 text-sky-300" />
+                      <span className="inline-flex items-center gap-2.5 text-[12.5px] font-medium text-[#e4e4e7]">
+                        <LocateFixed className="w-4 h-4 text-[#e4e4e7]" />
                         현재 봉 위치 정렬
                       </span>
-                      <span className="font-mono-num text-[10.5px] font-bold text-sky-300">
+                      <span className="font-mono-num text-[11px] font-medium text-[#8a8a93]">
                         {wingActions.zoomPct}% · {wingActions.candleCount}봉
                       </span>
                     </button>
                   </div>
                 </section>
 
-                {/* Group 2: Save & Backup */}
-                <section className="space-y-1.5">
-                  <div className="px-0.5 text-[10.5px] font-bold text-slate-300">파일 · 백업 · 설정</div>
-                  <div className="space-y-1.5">
+                {/* Files & Backup Sheet */}
+                <section>
+                  <SectionLabel>파일 · 도구</SectionLabel>
+                  <div className="rounded-2xl bg-[#0f0f12] divide-y divide-white/[0.06]">
                     <button
                       type="button"
                       onClick={wingActions.onSaveStandaloneHtml}
                       title="기존 HTML 파일을 직접 골라 바로 덮어씁니다 (기본 파일명: trading-review-standalone.html)."
-                      className="flex w-full items-center justify-between rounded-lg border border-emerald-400/55 bg-emerald-500/18 px-3 py-2.5 text-left text-emerald-100 hover:border-emerald-300 hover:bg-emerald-500/26 cursor-pointer transition-colors"
+                      className="flex w-full items-center justify-between gap-3 px-3.5 py-3 text-left hover:bg-white/[0.04] transition-colors cursor-pointer rounded-t-2xl"
                     >
-                      <span className="inline-flex items-center gap-2 text-[11.5px] font-extrabold">
-                        <FileDown className="w-4 h-4 shrink-0 text-emerald-300" />
+                      <span className="inline-flex items-center gap-2.5 text-[12.5px] font-semibold text-[#e4e4e7]">
+                        <FileDown className="w-4 h-4 shrink-0" />
                         단일 HTML 다운로드
                       </span>
-                      <span className="text-[9.5px] font-semibold text-emerald-200/80 whitespace-nowrap">
-                        덮어쓰기
-                      </span>
+                      <ChevronRight className="w-4 h-4 text-[#8a8a93]" />
                     </button>
 
-                    <div className="grid grid-cols-2 gap-1.5">
-                      <button
-                        type="button"
-                        onClick={wingActions.onOpenBackup}
-                        className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-white/[0.1] bg-white/[0.03] px-2 text-[10.5px] font-semibold text-slate-200 hover:bg-white/[0.07] cursor-pointer whitespace-nowrap"
-                      >
-                        <Download className="w-3.5 h-3.5 text-slate-300" />
+                    <button
+                      type="button"
+                      onClick={wingActions.onOpenBackup}
+                      className="flex w-full items-center justify-between gap-3 px-3.5 py-3 text-left hover:bg-white/[0.04] transition-colors cursor-pointer"
+                    >
+                      <span className="inline-flex items-center gap-2.5 text-[12.5px] font-medium text-[#e4e4e7]">
+                        <Download className="w-4 h-4 text-[#8a8a93]" />
                         백업 · 보고서
-                      </button>
-                      <button
-                        type="button"
-                        onClick={wingActions.onOpenShortcuts}
-                        className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-white/[0.1] bg-white/[0.03] px-2 text-[10.5px] font-semibold text-slate-200 hover:bg-white/[0.07] cursor-pointer whitespace-nowrap"
-                      >
-                        <Keyboard className="w-3.5 h-3.5 text-slate-300" />
+                      </span>
+                      <ChevronRight className="w-4 h-4 text-[#8a8a93]" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={wingActions.onOpenShortcuts}
+                      className="flex w-full items-center justify-between gap-3 px-3.5 py-3 text-left hover:bg-white/[0.04] transition-colors cursor-pointer rounded-b-2xl"
+                    >
+                      <span className="inline-flex items-center gap-2.5 text-[12.5px] font-medium text-[#e4e4e7]">
+                        <Keyboard className="w-4 h-4 text-[#8a8a93]" />
                         단축키 설정
-                      </button>
-                    </div>
+                      </span>
+                      <ChevronRight className="w-4 h-4 text-[#8a8a93]" />
+                    </button>
                   </div>
                 </section>
               </>
             ) : (
-              <div className="py-8 text-center text-[11px] text-slate-500">
+              <div className="py-10 text-center text-[12px] text-[#8a8a93]">
                 연결된 차트 메뉴가 없습니다.
               </div>
             )}
           </div>
         )}
 
-        {/* Tab 3: Existing AI Prompt Panel */}
+        {/* Tab 3: Google Gemini-Inspired AI Prompt Tab */}
         {currentTab === 'ai' && (
           <>
-        {/* Submission Data Selector (Category + Scope + Set Picker) */}
-        <div className="px-3 pt-2.5 pb-2.5 border-b border-white/[0.07] space-y-2">
-          {/* Category tabs */}
-          <div className="grid grid-cols-2 gap-0.5 rounded-lg bg-[#06090f] p-0.5 border border-white/[0.08]">
-            {CAT_TABS.map((t) => {
-              const active = cat === t.id;
-              return (
+            <div className="flex-1 min-h-0 overflow-y-auto px-4 py-4 space-y-5">
+              {/* Unified Submission Config & Live Metrics Sheet */}
+              <section>
+                <SectionLabel
+                  trailing={
+                    <span
+                      className={`font-mono-num text-[10.5px] font-medium whitespace-nowrap ${
+                        sampleEst.chars <= MAX_SINGLE_CHAT_CHARS
+                          ? 'text-[#26d9a2]'
+                          : 'text-[#f5c451]'
+                      }`}
+                      title={`예상 길이 약 ${sampleEst.chars.toLocaleString()}자 (3,800자 초과 시 자동 분할 복사 가능)`}
+                    >
+                      ~{(sampleEst.chars / 1000).toFixed(1)}k자
+                    </span>
+                  }
+                >
+                  제출 자료
+                </SectionLabel>
+
+                <div className="rounded-2xl bg-[#0f0f12] p-3.5 space-y-3">
+                  {/* Category + Scope */}
+                  <div className="grid grid-cols-2 gap-1 rounded-full bg-[#09090b] p-1">
+                    {CAT_TABS.map((t) => {
+                      const active = cat === t.id;
+                      return (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() => handleSelectCat(t.id)}
+                          className={`h-7 rounded-full text-[11.5px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                            active
+                              ? 'bg-[#2a384e] text-[#c2e7ff]'
+                              : 'text-[#8a8a93] hover:text-[#e4e4e7]'
+                          }`}
+                        >
+                          {t.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="grid grid-cols-4 gap-0.5 rounded-full bg-[#09090b] p-0.5">
+                    {scopeButtonList.map((opt) => {
+                      const active = scopeMode === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setScopeMode(opt.id)}
+                          className={`h-7 rounded-full text-[10.5px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                            active
+                              ? 'bg-[#2a384e] text-[#c2e7ff]'
+                              : 'text-[#8a8a93] hover:text-[#e4e4e7]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Density + Sample Threshold */}
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="inline-flex rounded-full bg-[#09090b] p-0.5">
+                      {(
+                        [
+                          {id: 'digest', label: '통합 %'},
+                          {id: 'compact', label: '+표본'},
+                          {id: 'full', label: '+전건'},
+                        ] as const
+                      ).map((d) => (
+                        <button
+                          key={d.id}
+                          type="button"
+                          onClick={() => setDensity(d.id)}
+                          className={`h-6 rounded-full px-2.5 text-[10px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                            density === d.id
+                              ? 'bg-[#2a384e] text-[#c2e7ff]'
+                              : 'text-[#8a8a93] hover:text-[#e4e4e7]'
+                          }`}
+                        >
+                          {d.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    {meetsMinSample ? (
+                      <span className="font-mono-num text-[10px] font-medium text-[#26d9a2]">
+                        {selectedCount}건 준비됨
+                      </span>
+                    ) : (
+                      <div className="flex items-center gap-1.5 text-[10px] text-[#f5c451]">
+                        <span className="font-mono-num">{selectedCount}/100건</span>
+                        {cat !== 'all' && counts.all >= MIN_STAT_TRADES && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCat('all');
+                              setScopeMode('recent100');
+                            }}
+                            className="underline underline-offset-2 text-[#f5c451] hover:text-white cursor-pointer"
+                          >
+                            전체로
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Clean 4-column typographic stats */}
+                  {eb && eb.total > 0 ? (
+                    <div className="grid grid-cols-4 border-t border-white/[0.06] pt-3 text-center font-mono-num">
+                      <div>
+                        <div className="text-[10px] font-sans text-[#8a8a93]">반익률</div>
+                        <div className="mt-0.5 text-[13px] font-semibold text-[#e4e4e7]">
+                          {((eb.halfTotal / eb.total) * 100).toFixed(1)}%
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[10px] font-sans text-[#8a8a93]">익절률</div>
+                        <div className="mt-0.5 text-[13px] font-semibold text-[#26d9a2]">
+                          {(((eb.fullTp + eb.halfWin + eb.halfBe) / eb.total) * 100).toFixed(1)}%
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[10px] font-sans text-[#8a8a93]">손절률</div>
+                        <div className="mt-0.5 text-[13px] font-semibold text-[#ff6b81]">
+                          {(((eb.fullSl + eb.halfLoss) / eb.total) * 100).toFixed(1)}%
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[10px] font-sans text-[#8a8a93]">청산률</div>
+                        <div className="mt-0.5 text-[13px] font-semibold text-[#f5c451]">
+                          {((eb.liq / eb.total) * 100).toFixed(1)}%
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="border-t border-white/[0.06] pt-2.5 text-[11px] text-[#8a8a93]">
+                      선택한 범위에 저장된 내역이 없습니다
+                    </div>
+                  )}
+
+                  {/* Compact 10-round summary row */}
+                  <div className="flex items-center justify-between gap-2 border-t border-white/[0.06] pt-2.5">
+                    <span className="font-mono-num text-[10.5px] text-[#8a8a93] whitespace-nowrap">
+                      <strong className="font-sans font-medium text-[#e4e4e7] mr-1.5">랜덤 10판</strong>
+                      {rpsStats.mw}승 {rpsStats.ml}패 · {counts[rpsMode]}건
+                    </span>
+                    {onOpenLatestRps && rpsStats.completed > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenLatestRps(rpsMode)}
+                        className="rounded-full bg-[#1a1a1e] px-2.5 py-1 text-[10px] font-semibold text-[#e4e4e7] hover:bg-[#2a3140] cursor-pointer whitespace-nowrap"
+                      >
+                        결과 보기
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </section>
+
+              {/* Prompt List — numbered M3 tonal rows */}
+              <section className="space-y-2">
+                <SectionLabel
+                  trailing={
+                    <span className="text-[10px] text-[#8a8a93]">클릭 시 바로 복사</span>
+                  }
+                >
+                  핵심 질문 7선
+                </SectionLabel>
+
+                {AI_PROMPT_TOPICS.map((topic, idx) => {
+                  const isCopied = copiedId === topic.id;
+                  const num = String(idx + 1).padStart(2, '0');
+                  return (
+                    <div key={topic.id} className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => void handleCopy(topic.id, topic.title)}
+                        className={`group flex flex-1 min-w-0 items-start gap-2.5 rounded-2xl px-3.5 py-2.5 text-left transition-colors duration-150 cursor-pointer ${
+                          isCopied
+                            ? 'bg-[#193026] text-[#99f2d5]'
+                            : 'bg-[#0f0f12] text-[#e4e4e7] hover:bg-[#222732]'
+                        }`}
+                      >
+                        <span
+                          className={`mt-0.5 font-mono-num text-[10.5px] font-semibold shrink-0 ${
+                            isCopied ? 'text-[#26d9a2]' : 'text-[#666670] group-hover:text-[#e4e4e7]'
+                          }`}
+                        >
+                          {num}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[12px] font-semibold tracking-[-0.01em] truncate">
+                              {topic.title}
+                            </span>
+                            <span
+                              className={`inline-flex items-center gap-1 text-[10px] font-medium shrink-0 whitespace-nowrap ${
+                                isCopied ? 'text-[#26d9a2]' : 'text-[#8a8a93] group-hover:text-[#e4e4e7]'
+                              }`}
+                            >
+                              {isCopied ? (
+                                <>
+                                  <Check className="w-3.5 h-3.5" />
+                                  복사됨
+                                </>
+                              ) : (
+                                <Copy className="w-3.5 h-3.5" />
+                              )}
+                            </span>
+                          </div>
+                          <div className="mt-0.5 text-[10.5px] leading-snug text-[#8a8a93]">
+                            {topic.shortDesc}
+                          </div>
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPreviewTopic(topic.id)}
+                        title={`${topic.title} 내용 미리보기`}
+                        aria-label={`${topic.title} 미리보기`}
+                        className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#0f0f12] text-[#8a8a93] hover:bg-[#222732] hover:text-[#e4e4e7] transition-colors cursor-pointer"
+                      >
+                        <Eye className="w-4 h-4" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </section>
+
+              {/* Optional custom memo */}
+              <div className="pt-2">
                 <button
-                  key={t.id}
                   type="button"
-                  onClick={() => handleSelectCat(t.id)}
-                  className={`rounded-md py-1 text-[10px] font-semibold whitespace-nowrap cursor-pointer ${
-                    active
-                      ? 'bg-white/[0.12] text-white shadow-sm'
-                      : 'text-slate-400 hover:text-slate-200'
+                  onClick={() => setNoteOpen((v) => !v)}
+                  className={`w-full inline-flex items-center justify-between rounded-2xl px-3.5 py-2.5 text-[11.5px] font-medium transition-colors cursor-pointer ${
+                    userNote.trim()
+                      ? 'bg-[#362c14] text-[#f5c451]'
+                      : 'bg-[#0f0f12] text-[#b4b4bc] hover:bg-[#222732]'
                   }`}
                 >
-                  {t.label}
+                  <span className="inline-flex items-center gap-2 truncate">
+                    <MessageSquarePlus className="w-3.5 h-3.5 shrink-0" />
+                    {userNote.trim() ? '고민 메모 반영 중' : '고민 한 줄 추가 (선택)'}
+                  </span>
+                  <span className="text-[10px] text-[#8a8a93]">{noteOpen ? '닫기' : '열기'}</span>
                 </button>
-              );
-            })}
-          </div>
-
-          {/* Scope selector (최근 100 / 최근 200 / 최근 300 / 전체) */}
-          <div className="space-y-1">
-            <div className="flex items-center justify-between text-[9.5px] text-slate-400 px-0.5">
-              <span className="font-semibold text-slate-300">제출할 자료</span>
-              <span className="font-mono-num text-[9.5px] text-slate-400 truncate max-w-[175px]">
-                {payload?.scopeLabel || `전체 (${totalInCat}건)`}
-              </span>
+                {noteOpen && (
+                  <div className="mt-2 space-y-1.5">
+                    <textarea
+                      value={userNote}
+                      onChange={(e) => setUserNote(e.target.value)}
+                      rows={2}
+                      placeholder="예: 박스권 휩쏘에 자주 털림, 손절 후 바로 재진입함"
+                      className="w-full resize-none rounded-xl bg-[#0f0f12] px-3 py-2 text-[11.5px] leading-snug text-[#f4f4f5] placeholder:text-[#666670] outline-none focus:ring-2 focus:ring-[#e4e4e7]/60 select-text"
+                    />
+                    {userNote && (
+                      <button
+                        type="button"
+                        onClick={() => setUserNote('')}
+                        className="text-[10.5px] text-[#8a8a93] hover:text-[#ff6b81] cursor-pointer px-1"
+                      >
+                        메모 비우기
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
-            <div className="grid grid-cols-4 gap-0.5 rounded-lg bg-[#06090f] p-0.5 border border-white/[0.08]">
-              {scopeButtonList.map((opt) => {
-                const active = scopeMode === opt.id;
-                return (
+
+            {/* Inline split-send helper bar */}
+            {splitState && splitState.chunks.length > 1 && (
+              <div className="border-t border-white/[0.06] bg-[#1a1812] px-4 py-2.5 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-medium text-[#f5c451] truncate">
+                    분할 복사 ({splitState.chunks.length}파트)
+                  </span>
                   <button
-                    key={opt.id}
                     type="button"
-                    onClick={() => setScopeMode(opt.id)}
-                    className={`rounded-md py-1 text-[9.5px] font-semibold whitespace-nowrap cursor-pointer ${
-                      active
-                        ? 'bg-[#38bdf8]/22 text-[#e0f2fe] border border-[#38bdf8]/45'
-                        : 'border border-transparent text-slate-400 hover:text-slate-200'
-                    }`}
+                    onClick={() => setSplitState(null)}
+                    aria-label="분할 복사 닫기"
+                    className="text-[#8a8a93] hover:text-white cursor-pointer"
                   >
-                    {opt.label}
+                    <X className="w-3.5 h-3.5" />
                   </button>
-                );
-              })}
-            </div>
-          </div>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {splitState.chunks.map((chunk) => {
+                    const done = !!splitState.copiedMask[chunk.index];
+                    return (
+                      <button
+                        key={chunk.index}
+                        type="button"
+                        onClick={() => void handleCopyChunk(chunk, splitState.title)}
+                        className={`inline-flex items-center gap-1 rounded-full px-3 py-1 font-mono-num text-[10.5px] font-semibold cursor-pointer ${
+                          done
+                            ? 'bg-[#193026] text-[#26d9a2]'
+                            : 'bg-[#26262b] text-[#f5c451] hover:bg-[#363d4b]'
+                        }`}
+                      >
+                        {done && <Check className="w-3 h-3" />}
+                        {chunk.index}/{chunk.total}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
-          {/* 100-trade statistical threshold indicator */}
-          {meetsMinSample ? (
-            <div className="flex items-center justify-between rounded-md border border-emerald-400/30 bg-emerald-500/[0.08] px-2 py-1 text-[9.5px] text-emerald-200">
-              <span className="font-semibold">통계 기준 충족 (100건+)</span>
-              <span className="font-mono-num font-bold text-emerald-300">
-                {selectedCount}건 %계산
-              </span>
-            </div>
-          ) : (
-            <div className="flex items-center justify-between gap-1.5 rounded-md border border-amber-400/35 bg-amber-500/[0.08] px-2 py-1 text-[9.5px] text-amber-200">
-              <span className="truncate">
-                최소 100건 권장 ({selectedCount}/100건)
-              </span>
-              {cat !== 'all' && counts.all >= MIN_STAT_TRADES && (
+            {/* Footer controls */}
+            <div className="shrink-0 border-t border-white/[0.06] px-4 py-3 space-y-2 bg-[#09090b]">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-medium text-[#8a8a93] shrink-0">답변 톤</span>
+                <div className="inline-flex rounded-full bg-[#0f0f12] p-0.5">
+                  {TONE_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      title={opt.desc}
+                      onClick={() => setTone(opt.id)}
+                      className={`h-7 rounded-full px-2.5 text-[10.5px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                        tone === opt.id
+                          ? 'bg-[#2a384e] text-[#c2e7ff]'
+                          : 'text-[#8a8a93] hover:text-[#e4e4e7]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {onOpenReport && !wingActions && (
                 <button
                   type="button"
-                  onClick={() => {
-                    setCat('all');
-                    setScopeMode('recent100');
-                  }}
-                  className="shrink-0 rounded border border-amber-300/45 bg-amber-400/15 hover:bg-amber-400/25 px-1.5 py-0.5 text-[9px] font-semibold text-amber-100 cursor-pointer whitespace-nowrap"
+                  onClick={onOpenReport}
+                  className="w-full inline-flex items-center justify-center gap-1.5 h-9 rounded-full bg-[#1a1a1e] hover:bg-[#2a3140] text-[12px] font-semibold text-[#e4e4e7] cursor-pointer whitespace-nowrap"
                 >
-                  전체({counts.all}건)로
+                  <Download className="w-4 h-4" />
+                  보고서 파일 저장
                 </button>
               )}
             </div>
-          )}
-
-          {/* Density toggle + live character count indicator */}
-          <div className="flex items-center justify-between gap-1.5 pt-0.5">
-            <div className="inline-flex rounded-md border border-white/[0.08] bg-[#06090f] p-0.5">
-              <button
-                type="button"
-                title="개별 매매 표 없이 질문에 맞춘 손절률·익절률·수익률·분포·시뮬레이션 통합 퍼센티지만 간결하게 제출합니다"
-                onClick={() => setDensity('digest')}
-                className={`px-1.5 py-0.5 rounded text-[9.5px] font-semibold whitespace-nowrap cursor-pointer ${
-                  density === 'digest'
-                    ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/40'
-                    : 'border border-transparent text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                통합 %
-              </button>
-              <button
-                type="button"
-                title="통합 % + 10건 흐름 + 최근·최고·최악 대표 거래 최대 10건을 함께 제출합니다"
-                onClick={() => setDensity('compact')}
-                className={`px-1.5 py-0.5 rounded text-[9.5px] font-semibold whitespace-nowrap cursor-pointer ${
-                  density === 'compact'
-                    ? 'bg-[#38bdf8]/20 text-[#e0f2fe] border border-[#38bdf8]/45'
-                    : 'border border-transparent text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                +표본
-              </button>
-              <button
-                type="button"
-                title="선택한 범위의 모든 개별 거래 표를 포함합니다 (3,800자 초과 시 자동 분할 복사)"
-                onClick={() => setDensity('full')}
-                className={`px-1.5 py-0.5 rounded text-[9.5px] font-semibold whitespace-nowrap cursor-pointer ${
-                  density === 'full'
-                    ? 'bg-white/[0.12] text-white border border-white/[0.18]'
-                    : 'border border-transparent text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                +전건
-              </button>
-            </div>
-            <span
-              className={`font-mono-num text-[9.5px] font-semibold whitespace-nowrap ${
-                sampleEst.chars <= MAX_SINGLE_CHAT_CHARS
-                  ? 'text-emerald-300/90'
-                  : 'text-amber-300/90'
-              }`}
-              title={`예상 길이 약 ${sampleEst.chars.toLocaleString()}자 (3,800자 초과 시 자동 분할 복사 가능)`}
-            >
-              ~{(sampleEst.chars / 1000).toFixed(1)}천자
-              {sampleEst.chunks > 1 ? ` · ${sampleEst.chunks}분할` : ' · 1회 OK'}
-            </span>
-          </div>
-
-          {eb && eb.total > 0 ? (
-            <div className="grid grid-cols-4 divide-x divide-white/[0.08] py-0.5 text-center font-mono-num">
-              <div title={`반익절 ${eb.halfTotal}/${eb.total}건 (익절 ${eb.halfWin} · 반본 ${eb.halfBe} · 손절 ${eb.halfLoss}${eb.halfOther ? ` · 기타 ${eb.halfOther}` : ''})`}>
-                <div className="text-[9px] font-sans text-slate-500">반익률</div>
-                <div className="text-[11px] font-bold text-[#38bdf8] mt-0.5">
-                  {((eb.halfTotal / eb.total) * 100).toFixed(1)}%
-                </div>
-              </div>
-              <div title={`AI 복사 기준 동일: 전량익절 ${eb.fullTp} + 반익익절 ${eb.halfWin} + 반익반본 ${eb.halfBe} = ${eb.fullTp + eb.halfWin + eb.halfBe}/${eb.total}건`}>
-                <div className="text-[9px] font-sans text-slate-500">익절률</div>
-                <div className="text-[11px] font-bold text-[#00e68a] mt-0.5">
-                  {(((eb.fullTp + eb.halfWin + eb.halfBe) / eb.total) * 100).toFixed(1)}%
-                </div>
-              </div>
-              <div title={`AI 복사 기준 동일: 전량손절 ${eb.fullSl} + 반익손절 ${eb.halfLoss} = ${eb.fullSl + eb.halfLoss}/${eb.total}건`}>
-                <div className="text-[9px] font-sans text-slate-500">손절률</div>
-                <div className="text-[11px] font-bold text-[#ff3855] mt-0.5">
-                  {(((eb.fullSl + eb.halfLoss) / eb.total) * 100).toFixed(1)}%
-                </div>
-              </div>
-              <div title={`강제청산 ${eb.liq}/${eb.total}건`}>
-                <div className="text-[9px] font-sans text-slate-500">청산률</div>
-                <div className="text-[11px] font-bold text-[#f0b44c] mt-0.5">
-                  {((eb.liq / eb.total) * 100).toFixed(1)}%
-                </div>
-              </div>
-            </div>
-          ) : (
-            <div className="text-[10px] text-slate-500 px-0.5">
-              선택한 범위에 저장된 내역이 없습니다
-            </div>
-          )}
-
-          {/* 10-Round Set Tracker — clean matte row */}
-          <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/[0.06]">
-            <div className="min-w-0 space-y-0.5">
-              <div className="flex items-center gap-1.5">
-                <span className="text-[10.5px] font-semibold text-slate-200 whitespace-nowrap">
-                  랜덤 10판 세트
-                </span>
-                <span className="inline-flex items-center gap-0.5">
-                  {rpsStats.curDots.map((d, idx) => (
-                    <span
-                      key={idx}
-                      className={`inline-block h-1.5 w-1.5 rounded-full ${
-                        d === 'win'
-                          ? 'bg-[#00e68a]'
-                          : d === 'loss'
-                            ? 'bg-[#ff3855]'
-                            : d === 'flat'
-                              ? 'bg-slate-400/75'
-                              : 'bg-white/[0.15]'
-                      }`}
-                    />
-                  ))}
-                </span>
-              </div>
-              <div className="font-mono-num text-[9.5px] text-slate-400 whitespace-nowrap">
-                {rpsStats.mw}승 {rpsStats.ml}패 · 누적 {counts[rpsMode]}건
-              </div>
-            </div>
-            {onOpenLatestRps && rpsStats.completed > 0 && (
-              <button
-                type="button"
-                onClick={() => onOpenLatestRps(rpsMode)}
-                className="shrink-0 rounded-md border border-white/[0.12] bg-white/[0.04] hover:bg-white/[0.09] px-2 py-1 text-[9.5px] font-semibold text-slate-200 cursor-pointer whitespace-nowrap"
-              >
-                결과
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* Streamlined 7 Core Questions Header */}
-        <div className="flex items-center justify-between px-3 pt-2.5 pb-1">
-          <span className="text-[10.5px] font-bold text-slate-200">
-            실력 향상 핵심 질문 7선
-          </span>
-          <span className="text-[9px] text-slate-500">
-            % 통계 맞춤
-          </span>
-        </div>
-
-        {/* Prompt List — calm flat rows, crisp hairline */}
-        <div className="flex-1 min-h-0 overflow-y-auto px-3 py-1 space-y-1.5">
-          {AI_PROMPT_TOPICS.map((topic) => {
-            const isCopied = copiedId === topic.id;
-            return (
-              <div key={topic.id} className="flex items-stretch gap-1">
-                <button
-                  type="button"
-                  onClick={() => void handleCopy(topic.id, topic.title)}
-                  className={`group flex-1 min-w-0 rounded-lg border px-2.5 py-2 text-left cursor-pointer ${
-                    isCopied
-                      ? 'border-[#00e68a]/55 bg-[#00e68a]/12 text-emerald-50'
-                      : 'border-white/[0.08] bg-white/[0.025] hover:border-white/[0.18] hover:bg-white/[0.055] text-[#eef2f7]'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-semibold tracking-[-0.01em] truncate">
-                      {topic.title}
-                    </span>
-                    <span
-                      className={`inline-flex items-center gap-1 text-[9.5px] font-medium shrink-0 whitespace-nowrap ${
-                        isCopied ? 'text-[#00e68a]' : 'text-slate-500 group-hover:text-slate-300'
-                      }`}
-                    >
-                      {isCopied ? (
-                        <>
-                          <Check className="w-3 h-3" />
-                          복사됨
-                        </>
-                      ) : (
-                        <Copy className="w-3 h-3" />
-                      )}
-                    </span>
-                  </div>
-                  <div className="mt-0.5 text-[9.5px] leading-snug text-slate-400">
-                    {topic.shortDesc}
-                  </div>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPreviewTopic(topic.id)}
-                  title={`${topic.title} 내용 미리보기`}
-                  className="inline-flex w-7 shrink-0 items-center justify-center rounded-lg border border-white/[0.08] bg-white/[0.02] text-slate-500 hover:border-white/[0.18] hover:bg-white/[0.06] hover:text-slate-200 cursor-pointer"
-                >
-                  <Eye className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            );
-          })}
-
-          {/* Optional custom memo */}
-          <div className="pt-1.5 pb-1">
-            <button
-              type="button"
-              onClick={() => setNoteOpen((v) => !v)}
-              className={`w-full inline-flex items-center justify-between rounded-lg border px-2.5 py-1.5 text-[10px] font-medium cursor-pointer ${
-                userNote.trim()
-                  ? 'border-[#f0b44c]/40 bg-[#f0b44c]/10 text-[#fde68a]'
-                  : 'border-white/[0.07] bg-transparent text-slate-400 hover:bg-white/[0.04] hover:text-slate-200'
-              }`}
-            >
-              <span className="inline-flex items-center gap-1.5 truncate">
-                <MessageSquarePlus className="w-3 h-3 shrink-0" />
-                {userNote.trim() ? '고민 메모 반영 중' : '고민 한 줄 추가 (선택)'}
-              </span>
-              <span className="text-[9px] text-slate-500">{noteOpen ? '닫기' : '열기'}</span>
-            </button>
-            {noteOpen && (
-              <div className="mt-1.5 space-y-1">
-                <textarea
-                  value={userNote}
-                  onChange={(e) => setUserNote(e.target.value)}
-                  rows={2}
-                  placeholder="예: 박스권 휩쏘에 자주 털림, 손절 후 바로 재진입함"
-                  className="w-full resize-none rounded-lg border border-white/[0.12] bg-[#06090f] px-2.5 py-1.5 text-[10px] leading-snug text-zinc-100 placeholder:text-slate-500 outline-none focus:border-[#38bdf8]/60 select-text"
-                />
-                {userNote && (
-                  <button
-                    type="button"
-                    onClick={() => setUserNote('')}
-                    className="text-[9.5px] text-slate-500 hover:text-[#ff3855] cursor-pointer"
-                  >
-                    메모 비우기
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Inline split-send helper bar when last copied prompt > 3,800 chars */}
-        {splitState && splitState.chunks.length > 1 && (
-          <div className="border-t border-amber-400/25 bg-amber-500/[0.06] px-3 py-2 space-y-1.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[10px] font-semibold text-amber-200 truncate">
-                글자 제한 시 순서대로 복사 ({splitState.chunks.length}분할)
-              </span>
-              <button
-                type="button"
-                onClick={() => setSplitState(null)}
-                aria-label="분할 복사 닫기"
-                className="text-slate-400 hover:text-white cursor-pointer"
-              >
-                <X className="w-3 h-3" />
-              </button>
-            </div>
-            <div className="flex flex-wrap gap-1">
-              {splitState.chunks.map((chunk) => {
-                const done = !!splitState.copiedMask[chunk.index];
-                return (
-                  <button
-                    key={chunk.index}
-                    type="button"
-                    onClick={() => void handleCopyChunk(chunk, splitState.title)}
-                    className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 font-mono-num text-[9.5px] font-semibold cursor-pointer ${
-                      done
-                        ? 'border-emerald-400/50 bg-emerald-500/18 text-emerald-200'
-                        : 'border-amber-400/35 bg-[#090d14] text-amber-100 hover:bg-amber-500/15'
-                    }`}
-                  >
-                    {done && <Check className="w-2.5 h-2.5" />}
-                    {chunk.index}/{chunk.total}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        {/* Footer controls */}
-        <div className="border-t border-white/[0.08] px-3 py-2.5 space-y-2 bg-[#070a10]">
-          <div className="flex items-center justify-between gap-2 text-[9.5px]">
-            <span className="text-slate-500 font-medium shrink-0">답변 톤</span>
-            <div className="inline-flex rounded-md border border-white/[0.08] bg-[#0b0f17] p-0.5">
-              {TONE_OPTIONS.map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  title={opt.desc}
-                  onClick={() => setTone(opt.id)}
-                  className={`px-1.5 py-0.5 rounded text-[9.5px] font-semibold whitespace-nowrap cursor-pointer ${
-                    tone === opt.id
-                      ? 'bg-white/[0.12] text-white'
-                      : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {onOpenReport && !wingActions && (
-            <button
-              type="button"
-              onClick={onOpenReport}
-              className="w-full inline-flex items-center justify-center gap-1.5 h-8 rounded-lg border border-white/[0.12] bg-white/[0.04] hover:bg-white/[0.08] hover:border-white/[0.22] text-[10.5px] font-semibold text-slate-200 cursor-pointer whitespace-nowrap"
-            >
-              <Download className="w-3.5 h-3.5" />
-              보고서 파일 저장
-            </button>
-          )}
-        </div>
           </>
         )}
       </aside>
 
-      {/* Preview Modal */}
+      {/* Preview Modal (M3 Dark Tonal) */}
       {previewTopic && previewData && (
         <div
           className="fixed inset-0 z-[120] flex items-center justify-center modal-backdrop-obsidian p-4"
@@ -1016,21 +1637,21 @@ export function AiPromptPanel({
             role="dialog"
             aria-modal="true"
             aria-label="AI 질문 미리보기"
-            className="flex max-h-[82vh] w-full max-w-2xl flex-col rounded-xl border border-white/[0.12] bg-[#0b0f17] modal-card-obsidian overflow-hidden"
+            className="flex max-h-[82vh] w-full max-w-2xl flex-col rounded-3xl bg-[#0f0f12] border border-white/[0.08] modal-card-obsidian overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between border-b border-white/[0.08] px-4 py-3">
+            <div className="flex items-center justify-between border-b border-white/[0.06] px-5 py-4">
               <div className="min-w-0">
-                <div className="text-[13px] font-bold text-[#eef2f7]">
+                <div className="text-[15px] font-semibold text-[#f4f4f5]">
                   {AI_PROMPT_TOPICS.find((t) => t.id === normalizeAiTopicId(previewTopic))?.title}
                 </div>
-                <div className="mt-0.5 text-[10.5px] text-slate-400 font-mono-num">
+                <div className="mt-0.5 text-[11px] text-[#8a8a93] font-mono-num">
                   {getCategoryLabel(cat)} · {previewData.payload.scopeLabel || `${previewData.count}건`} ·{' '}
                   {density === 'digest'
-                    ? `통합 % (${previewData.count}건 계산)`
+                    ? `통합 % (${previewData.count}건)`
                     : density === 'compact'
-                      ? `표본 포함 (${previewData.includedCount}/${previewData.count}건)`
-                      : `전건 표 (${previewData.includedCount}/${previewData.count}건)`}{' '}
+                      ? `표본 (${previewData.includedCount}/${previewData.count}건)`
+                      : `전건 (${previewData.includedCount}/${previewData.count}건)`}{' '}
                   · {previewData.text.length.toLocaleString()}자 ·{' '}
                   {TONE_OPTIONS.find((o) => o.id === tone)?.label}
                 </div>
@@ -1048,7 +1669,7 @@ export function AiPromptPanel({
                       void handleCopy(previewTopic, label);
                     }
                   }}
-                  className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-[#38bdf8]/45 bg-[#38bdf8]/15 hover:bg-[#38bdf8]/25 text-[11px] font-semibold text-[#e0f2fe] cursor-pointer whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 h-9 px-4 rounded-full bg-[#e4e4e7] hover:bg-[#ffffff] text-[12px] font-semibold text-[#09090b] cursor-pointer whitespace-nowrap"
                 >
                   {copiedId === previewTopic ? (
                     <>
@@ -1067,24 +1688,24 @@ export function AiPromptPanel({
                 <button
                   type="button"
                   onClick={() => setPreviewTopic(null)}
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-white/[0.1] text-slate-400 hover:bg-white/[0.06] hover:text-white cursor-pointer"
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-full text-[#8a8a93] hover:bg-white/[0.08] hover:text-white cursor-pointer"
                 >
-                  <X className="w-3.5 h-3.5" />
+                  <X className="w-4 h-4" />
                 </button>
               </div>
             </div>
             {previewChunks.length > 1 && (
-              <div className="flex flex-wrap items-center gap-1.5 border-b border-white/[0.08] bg-[#080c13] px-4 py-2">
-                <span className="text-[10px] font-semibold text-amber-300 mr-1">
+              <div className="flex flex-wrap items-center gap-1.5 border-b border-white/[0.06] bg-[#09090b] px-5 py-2.5">
+                <span className="text-[11px] font-medium text-[#f5c451] mr-1">
                   3,800자 분할 ({previewChunks.length}파트):
                 </span>
                 <button
                   type="button"
                   onClick={() => setPreviewChunkIdx(0)}
-                  className={`rounded-md border px-2 py-1 text-[10px] font-semibold cursor-pointer ${
+                  className={`rounded-full px-3 py-1 text-[10.5px] font-semibold cursor-pointer ${
                     previewChunkIdx === 0
-                      ? 'border-[#38bdf8]/55 bg-[#38bdf8]/18 text-[#e0f2fe]'
-                      : 'border-white/[0.1] bg-white/[0.03] text-slate-300 hover:text-white'
+                      ? 'bg-[#2a384e] text-[#c2e7ff]'
+                      : 'bg-[#1a1a1e] text-[#b4b4bc] hover:bg-[#272e3a]'
                   }`}
                 >
                   전체 ({previewData.text.length.toLocaleString()}자)
@@ -1101,10 +1722,10 @@ export function AiPromptPanel({
                         setPreviewChunkIdx(chunk.index);
                         void handleCopyChunk(chunk, label);
                       }}
-                      className={`rounded-md border px-2 py-1 font-mono-num text-[10px] font-semibold cursor-pointer ${
+                      className={`rounded-full px-3 py-1 font-mono-num text-[10.5px] font-semibold cursor-pointer ${
                         active
-                          ? 'border-emerald-400/55 bg-emerald-500/20 text-emerald-100'
-                          : 'border-white/[0.1] bg-white/[0.03] text-slate-300 hover:text-white'
+                          ? 'bg-[#193026] text-[#26d9a2]'
+                          : 'bg-[#1a1a1e] text-[#b4b4bc] hover:bg-[#272e3a]'
                       }`}
                     >
                       {chunk.index}/{chunk.total} 복사 ({chunk.charCount.toLocaleString()}자)
@@ -1121,7 +1742,7 @@ export function AiPromptPanel({
                   : previewData.text
               }
               onFocus={(e) => e.currentTarget.select()}
-              className="flex-1 min-h-[340px] w-full resize-none bg-[#06090f] p-4 font-mono-num text-[11px] leading-relaxed text-slate-200 outline-none select-text"
+              className="flex-1 min-h-[340px] w-full resize-none bg-[#09090b] p-5 font-mono-num text-[11.5px] leading-relaxed text-[#e4e4e7] outline-none select-text"
             />
           </div>
         </div>

@@ -60,6 +60,21 @@ let bus: {
   delayR: DelayNode;
 } | null = null;
 
+export const BGM_SYNC_EVENT = 'trading-bgm-sync';
+
+function emitBgmSync(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.dispatchEvent(
+      new CustomEvent(BGM_SYNC_EVENT, {
+        detail: {muted: isBgmMuted(), volume: getBgmVolume(), playing: isPlaying},
+      }),
+    );
+  } catch {
+    // ignore
+  }
+}
+
 export function isBgmMuted(): boolean {
   try {
     return typeof window !== 'undefined' && window.localStorage?.getItem(BGM_MUTE_KEY) === '1';
@@ -77,6 +92,7 @@ export function setBgmMuted(muted: boolean): void {
     // ignore
   }
   syncBgmPlayback();
+  emitBgmSync();
 }
 
 export function toggleBgmMuted(): boolean {
@@ -109,6 +125,7 @@ export function setBgmVolume(vol: number): void {
   if (bus) {
     bus.master.gain.setTargetAtTime(isBgmMuted() ? 0 : clamped * 0.56, bus.ctx.currentTime, 0.08);
   }
+  emitBgmSync();
 }
 
 function ensureBus() {
@@ -383,12 +400,37 @@ function tickBgm(): void {
   stepTimer = window.setTimeout(tickBgm, stepMs);
 }
 
+let stateListenerAttached = false;
+
+function attachStateListener(ctx: AudioContext): void {
+  if (stateListenerAttached) return;
+  stateListenerAttached = true;
+  try {
+    ctx.addEventListener('statechange', () => {
+      if (ctx.state === 'running') {
+        syncBgmPlayback();
+      }
+    });
+  } catch {
+    // ignore older browsers
+  }
+}
+
 function syncBgmPlayback(): void {
   const shouldPlay = gameActive && !isBgmMuted();
   if (shouldPlay) {
     const b = ensureBus();
     if (!b) return;
+    attachStateListener(b.ctx);
     if (b.ctx.state === 'suspended') {
+      void b.ctx
+        .resume()
+        .then(() => {
+          if (gameActive && !isBgmMuted() && b.ctx.state === 'running') {
+            syncBgmPlayback();
+          }
+        })
+        .catch(() => {});
       return;
     }
     b.master.gain.setTargetAtTime(getBgmVolume() * 0.56, b.ctx.currentTime, 0.35);
@@ -396,13 +438,17 @@ function syncBgmPlayback(): void {
       isPlaying = true;
       stepIdx = 0;
       tickBgm();
+      emitBgmSync();
     }
   } else {
     if (stepTimer != null) {
       window.clearTimeout(stepTimer);
       stepTimer = null;
     }
-    isPlaying = false;
+    if (isPlaying) {
+      isPlaying = false;
+      emitBgmSync();
+    }
     if (bus) {
       bus.master.gain.setTargetAtTime(0.0001, bus.ctx.currentTime, 0.25);
     }
@@ -416,10 +462,12 @@ export function setBgmGameState(active: boolean, tensionLevel = 0): void {
   syncBgmPlayback();
 }
 
-/** Call once on user gesture (click/keydown) to unlock Web Audio BGM playback immediately. */
+/** Call on user gesture (click/keydown) to unlock Web Audio BGM playback immediately. */
 export function unlockBgmOnGesture(): void {
   const ctx = getSharedAudioContext();
-  if (ctx && ctx.state === 'suspended') {
+  if (!ctx) return;
+  attachStateListener(ctx);
+  if (ctx.state === 'suspended') {
     void ctx
       .resume()
       .then(() => syncBgmPlayback())

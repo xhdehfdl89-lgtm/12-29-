@@ -1,4 +1,4 @@
-export type InsightSourceId = 'all' | 'game' | 'real' | 'virtual' | 'candle';
+export type InsightSourceId = 'all' | 'game' | 'real' | 'virtual';
 
 export interface TradeLike {
   id?: string;
@@ -84,36 +84,16 @@ export interface ResolvedTradeResult {
   liquidated: boolean;
   won: boolean;
   isDirectionOnly: boolean;
-  isCandleTrailing: boolean;
 }
 
 export function resolveTradeResult(
   tr: TradeLike,
-  mode?: InsightSourceId,
-  feeRate = 0.05,
+  _mode?: InsightSourceId,
+  _feeRate?: number,
 ): ResolvedTradeResult {
-  const lev = Math.max(1, Number(tr.usedLev) || 5);
-  const rawPct =
-    tr.rawPct != null && Number.isFinite(Number(tr.rawPct))
-      ? Number(tr.rawPct)
-      : Number.isFinite(Number(tr.pct))
-        ? Number(tr.pct) / lev
-        : 0;
-  const reasonStr = typeof tr.reason === 'string' ? tr.reason.trim() : '';
-  const isCandleTrailing =
-    mode === 'candle' &&
-    (tr.trailUsedLev != null ||
-      tr.halfDone != null ||
-      (reasonStr !== '' &&
-        reasonStr !== '적중' &&
-        reasonStr !== '빗나감' &&
-        reasonStr !== '보합' &&
-        reasonStr !== '강제청산'));
-
-  const fee1x = Math.max(0, Number(feeRate) || 0) * 2;
   const levPct = Number.isFinite(Number(tr.pct))
     ? Math.max(-100, Number(tr.pct))
-    : Math.max(-100, (rawPct - fee1x) * lev);
+    : 0;
   const liquidated = isLiquidatedTrade(tr, levPct);
 
   if (liquidated) {
@@ -122,18 +102,14 @@ export function resolveTradeResult(
       liquidated: true,
       won: false,
       isDirectionOnly: false,
-      isCandleTrailing,
     };
   }
-
-  const won = mode === 'candle' && !isCandleTrailing ? levPct > 1e-9 : levPct >= 0;
 
   return {
     pct: levPct,
     liquidated: false,
-    won,
+    won: levPct >= 0,
     isDirectionOnly: false,
-    isCandleTrailing,
   };
 }
 
@@ -1230,281 +1206,6 @@ export function computeTpOptimization(
     winMfeP50_1x,
     winMfeP75_1x,
     lossMfeAvg1x,
-    summary,
-  };
-}
-
-// ---------------------------------------------------------------------------
-// 6. 1봉 방향 연습 (Candle Direction) 맞춤 전략 추천
-// ---------------------------------------------------------------------------
-export interface DirectionPlan {
-  total: number;
-  wins: number;
-  losses: number;
-  wr: number;
-  avg1x: number;
-  avgWin1x: number | null;
-  avgLoss1x: number | null;
-  winMaeP50_1x: number | null;
-  winMaeP75_1x: number | null;
-  winMfeP50_1x: number | null;
-  winMfeP75_1x: number | null;
-  streak: {type: 'win' | 'loss' | 'none'; count: number};
-  confidence: 'high' | 'mid' | 'low' | 'none';
-  positiveEdge: boolean;
-  recLev: number;
-  safeLev: number;
-  maxLev: number;
-  sl1xPct: number;
-  slLevPct: number;
-  partialRr: number;
-  partial1xPct: number;
-  partialLevPct: number;
-  tpRr: number;
-  tp1xPct: number;
-  tpLevPct: number;
-  breakEvenWr: number;
-  planExp1x: number;
-  planPf: number | null;
-  planCumAtRecLev: number;
-  planMddAtRecLev: number;
-  summary: string;
-}
-
-export function computeDirectionPlan(
-  trades: TradeLike[],
-  feeRate = 0.05,
-): DirectionPlan {
-  const valid = trades.filter(Boolean);
-  const fee1x = Math.max(0, Number(feeRate) || 0) * 2;
-  const total = valid.length;
-
-  let wins = 0;
-  let losses = 0;
-  let sum1x = 0;
-  let sumWin1x = 0;
-  let sumLoss1x = 0;
-  const winMaes: number[] = [];
-  const winMfes: number[] = [];
-  const allMaes: number[] = [];
-  const allMfes: number[] = [];
-
-  interface ParsedItem {
-    net1x: number;
-    won: boolean;
-    liq: boolean;
-    mae1x: number | null;
-    mfe1x: number | null;
-  }
-  const parsed: ParsedItem[] = [];
-
-  for (const tr of valid) {
-    const lev = Math.max(1, Number(tr.usedLev) || 5);
-    const raw1x =
-      tr.rawPct != null && Number.isFinite(Number(tr.rawPct))
-        ? Number(tr.rawPct)
-        : Number.isFinite(Number(tr.pct))
-          ? Number(tr.pct) / lev
-          : 0;
-    const net1x = raw1x - fee1x;
-    const liq = isLiquidatedTrade(tr);
-    const won = !liq && net1x > 1e-9;
-    const mae1x = getTradeMae1x(tr);
-    const mfe1x = getTradeMfe1x(tr);
-
-    if (mae1x != null) allMaes.push(mae1x);
-    if (mfe1x != null) allMfes.push(mfe1x);
-
-    if (won) {
-      wins++;
-      sumWin1x += net1x;
-      if (mae1x != null) winMaes.push(mae1x);
-      if (mfe1x != null) winMfes.push(mfe1x);
-    } else if (liq || net1x < -1e-9) {
-      losses++;
-      sumLoss1x += liq ? -100 / lev : net1x;
-    }
-    sum1x += liq ? -100 / lev : net1x;
-    parsed.push({net1x, won, liq, mae1x, mfe1x});
-  }
-
-  let streakType: 'win' | 'loss' | 'none' = 'none';
-  let streakCount = 0;
-  for (let i = parsed.length - 1; i >= 0; i--) {
-    const cur = parsed[i];
-    const t: 'win' | 'loss' | 'none' = cur.won
-      ? 'win'
-      : cur.liq || cur.net1x < -1e-9
-        ? 'loss'
-        : 'none';
-    if (t === 'none') break;
-    if (streakType === 'none') {
-      streakType = t;
-      streakCount = 1;
-    } else if (streakType === t) {
-      streakCount++;
-    } else {
-      break;
-    }
-  }
-
-  winMaes.sort((a, b) => a - b);
-  winMfes.sort((a, b) => a - b);
-  allMaes.sort((a, b) => a - b);
-  allMfes.sort((a, b) => a - b);
-
-  const winMaeP50_1x = percentile(winMaes, 0.5);
-  const winMaeP75_1x = percentile(winMaes, 0.75);
-  const winMfeP50_1x = percentile(winMfes, 0.5);
-  const winMfeP75_1x = percentile(winMfes, 0.75);
-
-  const wr = total > 0 ? (wins / total) * 100 : 0;
-  const avg1x = total > 0 ? sum1x / total : 0;
-  const avgWin1x = wins > 0 ? sumWin1x / wins : null;
-  const avgLoss1x = losses > 0 ? sumLoss1x / losses : null;
-
-  const baseMae = winMaeP75_1x ?? percentile(allMaes, 0.75);
-  const baseMfe50 = winMfeP50_1x ?? percentile(allMfes, 0.5);
-  const baseMfe75 = winMfeP75_1x ?? percentile(allMfes, 0.75);
-
-  const sl1xPct =
-    total >= 3 && baseMae != null && baseMae > 0
-      ? Math.round(Math.max(0.5, Math.min(5.0, baseMae * 1.15)) * 100) / 100
-      : 1.2;
-
-  const rawPartialRr =
-    total >= 3 && baseMfe50 != null && baseMfe50 > 0
-      ? baseMfe50 / sl1xPct
-      : 1.5;
-  const partialRr =
-    Math.round(Math.max(1.0, Math.min(3.0, rawPartialRr)) * 10) / 10;
-
-  const rawTpRr =
-    total >= 3 && baseMfe75 != null && baseMfe75 > 0
-      ? Math.max(partialRr + 0.5, baseMfe75 / sl1xPct)
-      : Math.max(partialRr + 1.0, 2.5);
-  const tpRr = Math.round(Math.max(1.5, Math.min(5.0, rawTpRr)) * 10) / 10;
-
-  const partial1xPct = Math.round(sl1xPct * partialRr * 100) / 100;
-  const tp1xPct = Math.round(sl1xPct * tpRr * 100) / 100;
-
-  const effWin1x = Math.max(0.05, (partial1xPct + tp1xPct) * 0.5 - fee1x);
-  const effLoss1x = sl1xPct + fee1x;
-  const breakEvenWr = (effLoss1x / (effWin1x + effLoss1x)) * 100;
-
-  const sim1xList: number[] = [];
-  let grossWin1x = 0;
-  let grossLoss1x = 0;
-  for (const it of parsed) {
-    let r1 = 0;
-    if (it.mae1x != null && it.mae1x >= sl1xPct && !it.won) {
-      r1 = -effLoss1x;
-    } else if (it.mfe1x != null && it.mfe1x >= tp1xPct && it.won) {
-      r1 = (partial1xPct + tp1xPct) * 0.5 - fee1x;
-    } else if (it.mfe1x != null && it.mfe1x >= partial1xPct) {
-      r1 = partial1xPct * 0.5 - fee1x * 0.5 + Math.max(0, it.net1x) * 0.5;
-    } else if (it.won) {
-      r1 = Math.min(effWin1x, Math.max(0, it.net1x));
-    } else if (it.liq || it.net1x < -1e-9) {
-      r1 = -Math.min(effLoss1x, Math.abs(it.net1x));
-    }
-    sim1xList.push(r1);
-    if (r1 >= 0) grossWin1x += r1;
-    else grossLoss1x += Math.abs(r1);
-  }
-
-  const planExp1x =
-    sim1xList.length > 0
-      ? sim1xList.reduce((a, b) => a + b, 0) / sim1xList.length
-      : 0;
-  const planPf =
-    grossLoss1x > 0
-      ? grossWin1x / grossLoss1x
-      : grossWin1x > 0
-        ? 99.99
-        : null;
-  const positiveEdge = total >= 3 && (planExp1x > 0 || avg1x > 0);
-
-  const maxLev = Math.max(1, Math.min(50, Math.floor(80 / Math.max(0.5, sl1xPct))));
-  const winProb = total > 0 ? wins / total : 0;
-  const rewardRisk = effWin1x / Math.max(0.1, effLoss1x);
-  const kelly = Math.max(0, winProb - (1 - winProb) / Math.max(0.2, rewardRisk));
-  const rawSafeLev =
-    positiveEdge && kelly > 0
-      ? Math.max(2, Math.round((kelly * 0.35 * 100) / Math.max(1, sl1xPct)))
-      : 2;
-  const safeLev = Math.max(1, Math.min(maxLev, Math.min(15, rawSafeLev)));
-  const recLev =
-    total < 3 || !positiveEdge
-      ? Math.min(maxLev, 3)
-      : Math.max(
-          safeLev,
-          Math.min(maxLev, Math.min(25, Math.round(safeLev * 1.5))),
-        );
-
-  const slLevPct = Math.round(sl1xPct * recLev * 10) / 10;
-  const partialLevPct = Math.round(partial1xPct * recLev * 10) / 10;
-  const tpLevPct = Math.round(tp1xPct * recLev * 10) / 10;
-
-  let eq = 1;
-  let pk = 1;
-  let mdd = 0;
-  for (const r1 of sim1xList) {
-    const rLev = Math.max(-100, r1 * recLev);
-    eq = Math.max(0, eq * (1 + rLev / 100));
-    if (eq > pk) pk = eq;
-    const dd = pk > 0 ? (pk - eq) / pk : 1;
-    if (dd > mdd) mdd = dd;
-  }
-  const planCumAtRecLev = (eq - 1) * 100;
-  const planMddAtRecLev = mdd * 100;
-
-  const confidence: DirectionPlan['confidence'] =
-    total >= 30 ? 'high' : total >= 10 ? 'mid' : total >= 1 ? 'low' : 'none';
-
-  let summary =
-    '↑/↓ 키로 3판 이상 방향 판정을 기록하면 내 MAE·MFE 기반 맞춤 레버리지·손절·익절 세팅을 자동 계산합니다.';
-  if (total >= 3) {
-    if (positiveEdge) {
-      summary = `현재 방향 적중률 ${wr.toFixed(1)}% (손익분기 ${breakEvenWr.toFixed(1)}%)로 우위가 확인되었습니다. ${recLev}x 기준 SL -${slLevPct.toFixed(1)}% · ${partialRr}R 반익절을 권장합니다.`;
-    } else {
-      summary = `현재 1x 기대값이 ${planExp1x.toFixed(2)}%로 낮아 보수적 ${recLev}x (SL -${slLevPct.toFixed(1)}%)로 손실을 제한하며 표본을 더 쌓는 것을 권장합니다.`;
-    }
-  } else if (total > 0) {
-    summary = `현재 ${total}판 기록됨. ${3 - total}판만 더 기록하면 맞춤 추천 세팅이 활성화됩니다.`;
-  }
-
-  return {
-    total,
-    wins,
-    losses,
-    wr,
-    avg1x,
-    avgWin1x,
-    avgLoss1x,
-    winMaeP50_1x,
-    winMaeP75_1x,
-    winMfeP50_1x,
-    winMfeP75_1x,
-    streak: {type: streakType, count: streakCount},
-    confidence,
-    positiveEdge,
-    recLev,
-    safeLev,
-    maxLev,
-    sl1xPct,
-    slLevPct,
-    partialRr,
-    partial1xPct,
-    partialLevPct,
-    tpRr,
-    tp1xPct,
-    tpLevPct,
-    breakEvenWr,
-    planExp1x,
-    planPf,
-    planCumAtRecLev,
-    planMddAtRecLev,
     summary,
   };
 }
