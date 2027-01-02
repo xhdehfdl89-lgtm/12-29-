@@ -1525,12 +1525,6 @@ function buildTopicDigestSection(
       lines.push(`- [반익 O/X] ${p.partial.summary}`);
       lines.push(`- [1h vs 4h] ${p.timeframe.summary}`);
       lines.push(`- [최적 SL / 반익%] SL ${slBestLbl} / 반익 ${tpBestLbl}`);
-      if (p.directionPlan) {
-        const d = p.directionPlan;
-        lines.push(
-          `- [추천 세팅] ${d.recLev}x(안전${d.safeLev}x) | SL -${d.sl1xPct.toFixed(2)}%(1x) | 반익 +${d.partial1xPct.toFixed(2)}% | TP +${d.tp1xPct.toFixed(2)}%`,
-        );
-      }
       break;
     }
   }

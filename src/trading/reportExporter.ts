@@ -1,6 +1,5 @@
 import {
   type CoreStats,
-  type DirectionPlan,
   type InsightSourceId,
   type PartialAnalysis,
   type SlOptimization,
@@ -9,7 +8,6 @@ import {
   type TradeLike,
   type TrendAnalysis,
   computeCoreStats,
-  computeDirectionPlan,
   computePartialAnalysis,
   computeSlOptimization,
   computeTimeframeAnalysis,
@@ -19,7 +17,7 @@ import {
   resolveTradeResult,
 } from './skillInsights';
 
-export type ExportCategory = 'candle' | 'real' | 'game' | 'all';
+export type ExportCategory = 'real' | 'game' | 'all';
 export type ExportFormat = 'html' | 'csv' | 'md' | 'json';
 
 export interface ReportSliceOptions {
@@ -54,10 +52,8 @@ export interface ReportContext {
   reviewTrades: TradeLike[];
   gameTrades: TradeLike[];
   liquidatedSets: LiquidatedSetLike[];
-  candleTrades: TradeLike[];
   feeRate: number;
   gameLev: number;
-  candleLev: number;
   gameSetSize: number;
   timezone: string;
 }
@@ -87,7 +83,6 @@ export interface NormalizedRow {
   rawPct: number;
   effectivePct: number;
   won: boolean;
-  isCandleTrailing: boolean;
   isDirectionOnlyRow: boolean;
   reason: string;
   exitType: ExitTypeLabel;
@@ -189,7 +184,6 @@ export interface ReportPayload {
   slOpt: SlOptimization;
   tpOpt: TpOptimization;
   trend: TrendAnalysis;
-  directionPlan: DirectionPlan | null;
   sets: SetSummaryRow[];
   categoryOverview: CategoryOverviewRow[];
   symbolBreakdown: SetSummaryRow[];
@@ -197,14 +191,12 @@ export interface ReportPayload {
 }
 
 const CATEGORY_META: Record<ExportCategory, {title: string; fileStem: string}> = {
-  candle: {title: '봉판단 방향 연습 보고서', fileStem: '봉판단_보고서'},
   real: {title: '실제 매매 분석 보고서', fileStem: '실제매매_보고서'},
   game: {title: '랜덤게임 연습 보고서', fileStem: '랜덤게임_보고서'},
   all: {title: '전체 통합 매매 보고서', fileStem: '전체통합_보고서'},
 };
 
 export function getCategoryLabel(cat: ExportCategory): string {
-  if (cat === 'candle') return '봉판단';
   if (cat === 'real') return '실제 매매';
   if (cat === 'game') return '랜덤게임';
   return '전체 통합';
@@ -427,11 +419,10 @@ function normalizeTrade(
   categoryLabel: string,
   tz: string,
   fallbackLev: number,
-  opts?: string | {statusOverride?: string; isCandle?: boolean; feeRate?: number},
+  opts?: string | {statusOverride?: string; feeRate?: number},
 ): NormalizedRow {
   const statusOverride =
     typeof opts === 'string' ? opts : opts?.statusOverride;
-  const isCandle = typeof opts === 'object' && opts !== null ? !!opts.isCandle : false;
   const feeRateOpt = typeof opts === 'object' && opts !== null ? opts.feeRate : undefined;
   const anyT = t as TradeLike & {
     openTime?: number | string;
@@ -464,13 +455,12 @@ function normalizeTrade(
   ).trim();
   const res = resolveTradeResult(
     {...t, pct: rawLevPct, rawPct, reason: resolvedReason},
-    isCandle ? 'candle' : 'game',
+    'game',
     feeRateOpt,
   );
   const liq = res.liquidated;
   const pct = liq ? -100 : rawLevPct;
-  const isCandleTrailing = isCandle ? res.isCandleTrailing : false;
-  const isDirectionOnlyRow = isCandle ? res.isDirectionOnly : false;
+  const isDirectionOnlyRow = false;
   const effectivePct = res.pct;
   const won = res.won;
   const reason = resolvedReason || (liq ? '강제청산' : '-');
@@ -539,17 +529,11 @@ function normalizeTrade(
   );
   const defaultStatus = liq
     ? '청산'
-    : isCandle && isDirectionOnlyRow
-      ? effectivePct > 0
-        ? '적중'
-        : effectivePct < 0
-          ? '빗나감'
-          : '보합'
-      : t.status === 'pending'
-        ? '대기'
-        : t.status === 'open'
-          ? '진행중'
-          : anyT.verdict || '완료';
+    : t.status === 'pending'
+      ? '대기'
+      : t.status === 'open'
+        ? '진행중'
+        : anyT.verdict || '완료';
 
   return {
     idx: idx + 1,
@@ -566,7 +550,6 @@ function normalizeTrade(
     rawPct,
     effectivePct,
     won,
-    isCandleTrailing,
     isDirectionOnlyRow,
     reason,
     exitType,
@@ -598,7 +581,7 @@ function normalizeTrade(
     memo: String(anyT.memo || ''),
     raw: {
       ...t,
-      source: isCandle ? 'candle' : t.source,
+      source: t.source,
       pct,
       rawPct,
       usedLev,
@@ -620,59 +603,12 @@ function normalizeTrade(
 
 function buildSetRows(
   rows: NormalizedRow[],
-  mode: 'candle' | 'game' | 'real' | 'all',
+  mode: 'game' | 'real' | 'all',
   setSize: number,
   liquidatedSets: LiquidatedSetLike[],
   gameActiveRows: NormalizedRow[],
 ): SetSummaryRow[] {
   const out: SetSummaryRow[] = [];
-
-  if (mode === 'candle') {
-    const sz = 10;
-    for (let i = 0; i < rows.length; i += sz) {
-      const chunk = rows.slice(i, i + sz);
-      const st = computeCoreStats(
-        chunk.map((r) => ({
-          pct: r.effectivePct,
-          liquidated: r.liquidated,
-          bars: r.barsHeld,
-        })),
-      );
-      const setNum = Math.floor(i / sz) + 1;
-      let wins = 0;
-      let losses = 0;
-      let flats = 0;
-      for (const r of chunk) {
-        const isDirFlat =
-          r.isDirectionOnlyRow && !r.liquidated && Math.abs(r.effectivePct) <= 1e-9;
-        if (isDirFlat) flats += 1;
-        else if (r.won) wins += 1;
-        else losses += 1;
-      }
-      const decidedCount = wins + losses;
-      const wr = decidedCount > 0 ? (wins / decidedCount) * 100 : 0;
-      const scoreTxt = flats > 0 ? `${wins}:${losses}:${flats}` : `${wins}:${losses}`;
-      const verdict =
-        chunk.length === sz
-          ? wins >= 6 || (wins === 5 && st.cumPct >= 0)
-            ? `승 (${scoreTxt})`
-            : `패 (${scoreTxt})`
-          : `진행중 ${chunk.length}/${sz}`;
-      out.push({
-        label: `봉판단 10판 세트 #${setNum}`,
-        count: st.count,
-        wins,
-        losses,
-        wr,
-        avgPct: st.avgPct,
-        cumPct: st.cumPct,
-        mddPct: st.mddPct,
-        liqs: st.liqs,
-        note: verdict,
-      });
-    }
-    return out;
-  }
 
   if (mode === 'game') {
     // 청산된 세트 먼저 정리
@@ -805,27 +741,6 @@ export function getCategorySetOptions(
   ctx: ReportContext,
 ): CategorySetOption[] {
   const out: CategorySetOption[] = [];
-  if (category === 'candle') {
-    const list = ctx.candleTrades || [];
-    const sz = 10;
-    const total = Math.ceil(list.length / sz);
-    for (let i = total - 1; i >= 0; i--) {
-      const num = i + 1;
-      const chunk = list.slice(i * sz, i * sz + sz);
-      const isComplete = chunk.length === sz;
-      out.push({
-        id: `active:${num}`,
-        label: isComplete
-          ? `봉판단 세트 #${num} (${chunk.length}건)`
-          : `봉판단 진행중 #${num} (${chunk.length}/${sz}건)`,
-        shortLabel: isComplete ? `세트 #${num} (${chunk.length}건)` : `진행중 #${num} (${chunk.length}건)`,
-        count: chunk.length,
-        isComplete,
-        isLiquidated: false,
-      });
-    }
-    return out;
-  }
 
   if (category === 'game') {
     const list = ctx.gameTrades || [];
@@ -910,39 +825,32 @@ export function buildReportPayload(
     liqNormBySet.push(bucket);
   });
   const gameAllNorm = [...liqNorm, ...gameActiveNorm].map((r, i) => ({...r, idx: i + 1}));
-  const candleNorm = (ctx.candleTrades || []).map((t, i) =>
-    normalizeTrade(t, i, '봉판단', tz, ctx.candleLev || 5, {isCandle: true, feeRate}),
-  );
 
   const baseRows =
-    category === 'candle'
-      ? candleNorm
-      : category === 'real'
-        ? realNorm
-        : category === 'game'
-          ? gameAllNorm
-          : [
-              ...realNorm,
-              ...virtNorm,
-              ...revNorm,
-              ...gameAllNorm,
-              ...candleNorm,
-            ]
-              .map((r, order) => ({r, order}))
-              .sort((a, b) => a.r.ts - b.r.ts || a.order - b.order)
-              .map((x, i) => ({...x.r, idx: i + 1}));
+    category === 'real'
+      ? []
+      : category === 'game'
+        ? gameAllNorm
+        : [
+            ...virtNorm,
+            ...revNorm,
+            ...gameAllNorm,
+          ]
+            .map((r, order) => ({r, order}))
+            .sort((a, b) => a.r.ts - b.r.ts || a.order - b.order)
+            .map((x, i) => ({...x.r, idx: i + 1}));
 
   let selectedRows = baseRows;
   let scopeLabel = `전체 (${baseRows.length}건)`;
 
-  if (sliceOpts?.mode === 'set' && (category === 'game' || category === 'candle')) {
-    const sz = category === 'candle' ? 10 : Math.max(1, ctx.gameSetSize || 10);
-    const activePool = category === 'candle' ? candleNorm : gameActiveNorm;
+  if (sliceOpts?.mode === 'set' && category === 'game') {
+    const sz = Math.max(1, ctx.gameSetSize || 10);
+    const activePool = gameActiveNorm;
     let chosen: NormalizedRow[] = [];
     let chosenLabel = '1세트 (0건)';
 
     const reqSetId = sliceOpts.setId;
-    if (reqSetId && reqSetId.startsWith('liq:') && category === 'game') {
+    if (reqSetId && reqSetId.startsWith('liq:')) {
       const liqIdx = Number(reqSetId.slice(4));
       if (Number.isInteger(liqIdx) && liqIdx >= 0 && liqIdx < liqNormBySet.length) {
         chosen = liqNormBySet[liqIdx];
@@ -971,7 +879,7 @@ export function buildReportPayload(
           chosen.length === sz
             ? `세트 #${clampedNum} (${chosen.length}건)`
             : `진행중 세트 #${clampedNum} (${chosen.length}/${sz}건)`;
-      } else if (category === 'game' && liqNormBySet.length > 0) {
+      } else if (liqNormBySet.length > 0) {
         for (let i = liqNormBySet.length - 1; i >= 0; i--) {
           if (liqNormBySet[i].length > 0) {
             chosen = liqNormBySet[i];
@@ -999,23 +907,8 @@ export function buildReportPayload(
         : `최근 ${sliced.length}건`;
   }
 
-  const hasCandle = candleNorm.length > 0;
-  const candleSourceRows =
-    category === 'candle'
-      ? selectedRows
-      : category === 'all' && sliceOpts?.mode === 'recent'
-        ? selectedRows.filter((r) => r.categoryLabel === '봉판단')
-        : candleNorm;
-  const hasCandleTrailing = candleSourceRows.some((r) => r.isCandleTrailing);
-  const hasCandleDirectionOnly = candleSourceRows.some((r) => r.isDirectionOnlyRow);
-  const isDirectionOnly =
-    category === 'candle' && (!hasCandle || !hasCandleTrailing);
-  const refLev =
-    category === 'game'
-      ? Math.max(1, Number(ctx.gameLev) || 5)
-      : isDirectionOnly
-        ? 1
-        : Math.max(1, Number(ctx.candleLev) || 5);
+  const isDirectionOnly = false;
+  const refLev = Math.max(1, Number(ctx.gameLev) || 5);
 
   const statInputs = (list: NormalizedRow[]) =>
     list.map((r) => ({
@@ -1034,25 +927,13 @@ export function buildReportPayload(
 
   const tradeLikes = selectedRows.map((r) => r.raw);
   const insightMode: InsightSourceId =
-    category === 'candle' || category === 'game' || category === 'real'
-      ? category
-      : 'all';
+    category === 'game' || category === 'real' ? category : 'all';
   const partial = computePartialAnalysis(tradeLikes);
   const timeframe = computeTimeframeAnalysis(tradeLikes, insightMode, feeRate);
-  const slLev =
-    category === 'candle'
-      ? Math.max(1, Number(ctx.candleLev) || 5)
-      : refLev;
+  const slLev = refLev;
   const slOpt = computeSlOptimization(tradeLikes, slLev, feeRate);
   const tpOpt = computeTpOptimization(tradeLikes, slLev, feeRate);
   const trend = computeTrendAnalysis(tradeLikes, insightMode, feeRate);
-  const directionPlan =
-    category === 'candle' || (category === 'all' && candleSourceRows.length > 0)
-      ? computeDirectionPlan(
-          candleSourceRows.map((r) => r.raw),
-          feeRate,
-        )
-      : null;
 
   const isSliced = sliceOpts?.mode === 'set' || sliceOpts?.mode === 'recent';
   const sets = buildSetRows(
@@ -1082,22 +963,11 @@ export function buildReportPayload(
     };
   };
 
-  const candleOvLabel =
-    !hasCandle || !hasCandleTrailing
-      ? '봉판단 (1x 방향)'
-      : !hasCandleDirectionOnly
-        ? '봉판단 (트레일링)'
-        : '봉판단 (혼합)';
-
+  void realNorm;
   const categoryOverview: CategoryOverviewRow[] =
     category === 'all'
       ? isSliced
         ? [
-            mkOv(
-              'real',
-              '실제 매매',
-              selectedRows.filter((r) => r.categoryLabel === '실제매매'),
-            ),
             mkOv(
               'virtual',
               '가상 매매',
@@ -1115,19 +985,12 @@ export function buildReportPayload(
                 (r) => r.categoryLabel === '랜덤게임' || r.categoryLabel === '랜덤게임(청산)',
               ),
             ),
-            mkOv(
-              'candle',
-              candleOvLabel,
-              selectedRows.filter((r) => r.categoryLabel === '봉판단'),
-            ),
           ]
         : [
-            mkOv('real', '실제 매매', realNorm),
             mkOv('virtual', '가상 매매', virtNorm),
             mkOv('review', '복기 연습', revNorm),
             mkOv('game', '랜덤게임 (진행중)', gameActiveNorm),
             mkOv('liq', '랜덤게임 (청산세트)', liqNorm),
-            mkOv('candle', candleOvLabel, candleNorm),
           ]
       : [];
 
@@ -1155,7 +1018,6 @@ export function buildReportPayload(
     slOpt,
     tpOpt,
     trend,
-    directionPlan,
     sets,
     categoryOverview,
     symbolBreakdown,
@@ -1183,58 +1045,7 @@ export function renderHtmlReport(p: ReportPayload): string {
         ? 'pos'
         : 'neg';
 
-  const unitLabel = p.isDirectionOnly ? '1x 방향(수수료 차감)' : `기준 ${p.refLev}x`;
-
-  const dirSection = p.directionPlan
-    ? `
-    <section class="card">
-      <div class="sec-hd">
-        <h2>봉판단 맞춤 추천 세팅 (Tab 현황)</h2>
-        <span class="badge sky">${
-          p.directionPlan.confidence === 'high'
-            ? '신뢰도 높음 (30판+)'
-            : p.directionPlan.confidence === 'mid'
-              ? '신뢰도 보통 (10~29판)'
-              : p.directionPlan.confidence === 'low'
-                ? '표본 수집중 (10판 미만)'
-                : '대기'
-        }</span>
-      </div>
-      <p class="summary">${escHtml(p.directionPlan.summary)}</p>
-      <div class="grid4">
-        <div class="kpi amber">
-          <div class="k">적정 레버리지</div>
-          <div class="v">${p.directionPlan.recLev}x</div>
-          <div class="sub">안정 ${p.directionPlan.safeLev}x · 최대 ${p.directionPlan.maxLev}x</div>
-        </div>
-        <div class="kpi neg-box">
-          <div class="k">손절 (SL)</div>
-          <div class="v">-${p.directionPlan.sl1xPct.toFixed(2)}%</div>
-          <div class="sub">${p.directionPlan.recLev}x 기준 -${p.directionPlan.slLevPct.toFixed(1)}%</div>
-        </div>
-        <div class="kpi sky-box">
-          <div class="k">1차 반익절 (${p.directionPlan.partialRr}R)</div>
-          <div class="v">+${p.directionPlan.partial1xPct.toFixed(2)}%</div>
-          <div class="sub">${p.directionPlan.recLev}x 기준 +${p.directionPlan.partialLevPct.toFixed(1)}%</div>
-        </div>
-        <div class="kpi pos-box">
-          <div class="k">최종 익절 (${p.directionPlan.tpRr}R)</div>
-          <div class="v">+${p.directionPlan.tp1xPct.toFixed(2)}%</div>
-          <div class="sub">${p.directionPlan.recLev}x 기준 +${p.directionPlan.tpLevPct.toFixed(1)}%</div>
-        </div>
-      </div>
-      <div class="mini-grid">
-        <div><span>손익분기 승률</span><b>${p.directionPlan.breakEvenWr.toFixed(1)}%</b></div>
-        <div><span>1x 기대값</span><b class="${pctClass(p.directionPlan.planExp1x)}">${fmtSigned(p.directionPlan.planExp1x)}</b></div>
-        <div><span>손익비 PF</span><b>${fmtPf(p.directionPlan.planPf)}</b></div>
-        <div><span>추천배율 예상 복리</span><b class="${pctClass(p.directionPlan.planCumAtRecLev)}">${fmtSigned(p.directionPlan.planCumAtRecLev, 1)}</b></div>
-        <div><span>예상 MDD</span><b class="neg">-${p.directionPlan.planMddAtRecLev.toFixed(1)}%</b></div>
-        <div><span>수익봉 역행 MAE P75</span><b>${p.directionPlan.winMaeP75_1x != null ? `-${p.directionPlan.winMaeP75_1x.toFixed(2)}%` : '-'}</b></div>
-        <div><span>수익봉 도달 MFE 중앙</span><b>${p.directionPlan.winMfeP50_1x != null ? `+${p.directionPlan.winMfeP50_1x.toFixed(2)}%` : '-'}</b></div>
-        <div><span>수익봉 도달 MFE P75</span><b>${p.directionPlan.winMfeP75_1x != null ? `+${p.directionPlan.winMfeP75_1x.toFixed(2)}%` : '-'}</b></div>
-      </div>
-    </section>`
-    : '';
+  const unitLabel = `기준 ${p.refLev}x`;
 
   const ovSection = p.categoryOverview.length
     ? `
@@ -1265,7 +1076,7 @@ export function renderHtmlReport(p: ReportPayload): string {
   const setSection = p.sets.length
     ? `
     <section class="card">
-      <div class="sec-hd"><h2>${p.category === 'candle' || p.category === 'game' ? '세트 / 라운드별 현황' : '타임프레임별 현황'}</h2></div>
+      <div class="sec-hd"><h2>${p.category === 'game' ? '세트 / 라운드별 현황' : '타임프레임별 현황'}</h2></div>
       <div class="tbl-wrap">
         <table>
           <thead><tr><th>구분</th><th>건수</th><th>전적</th><th>승률</th><th>평균</th><th>복리 누적</th><th>MDD</th><th>비고</th></tr></thead>
@@ -1505,7 +1316,6 @@ export function renderHtmlReport(p: ReportPayload): string {
     </div>
   </section>
 
-  ${dirSection}
   ${ovSection}
   ${exitSection}
   ${insightsSection}
@@ -1557,22 +1367,6 @@ export function renderMarkdownReport(p: ReportPayload): string {
   lines.push(`| 롱 / 숏 | 롱 ${p.longStats.count}건 (${p.longStats.count ? `${p.longStats.wr.toFixed(1)}%` : '-'}) · 숏 ${p.shortStats.count}건 (${p.shortStats.count ? `${p.shortStats.wr.toFixed(1)}%` : '-'}) |`);
   lines.push('');
 
-  if (p.directionPlan) {
-    const d = p.directionPlan;
-    lines.push('## 봉판단 맞춤 추천 세팅 (Tab 현황)');
-    lines.push(`> ${d.summary}`);
-    lines.push('');
-    lines.push('| 지표 | 1배 가격 기준 | 추천 배율 기준 | 비고 |');
-    lines.push('| --- | --- | --- | --- |');
-    lines.push(`| 적정 레버리지 | - | **${d.recLev}x** | 안정 ${d.safeLev}x · 최대 ${d.maxLev}x |`);
-    lines.push(`| 손절 (SL) | -${d.sl1xPct.toFixed(2)}% | -${d.slLevPct.toFixed(1)}% | 1R |`);
-    lines.push(`| 1차 반익절 | +${d.partial1xPct.toFixed(2)}% | +${d.partialLevPct.toFixed(1)}% | ${d.partialRr}R |`);
-    lines.push(`| 최종 익절 (TP) | +${d.tp1xPct.toFixed(2)}% | +${d.tpLevPct.toFixed(1)}% | ${d.tpRr}R |`);
-    lines.push('');
-    lines.push(`- 손익분기 승률: ${d.breakEvenWr.toFixed(1)}% · 1x 기대값: ${fmtSigned(d.planExp1x)} · 예상 복리: ${fmtSigned(d.planCumAtRecLev, 1)} · 예상 MDD: -${d.planMddAtRecLev.toFixed(1)}%`);
-    lines.push('');
-  }
-
   if (p.categoryOverview.length) {
     lines.push('## 종류별 전체 현황');
     lines.push('| 종류 | 건수 | 승률 | 평균 | 복리 누적 | 청산 |');
@@ -1611,7 +1405,7 @@ export function renderMarkdownReport(p: ReportPayload): string {
   lines.push('');
 
   if (p.sets.length) {
-    lines.push(`## ${p.category === 'candle' || p.category === 'game' ? '세트 / 라운드별 현황' : '타임프레임별 현황'}`);
+    lines.push(`## ${p.category === 'game' ? '세트 / 라운드별 현황' : '타임프레임별 현황'}`);
     lines.push('| 구분 | 건수 | 전적 | 승률 | 평균 | 복리 누적 | MDD | 비고 |');
     lines.push('| --- | ---: | --- | ---: | ---: | ---: | ---: | --- |');
     for (const s of p.sets) {
@@ -1663,28 +1457,6 @@ export function renderCsvReport(p: ReportPayload): string {
     p.core.avgWin != null ? fmtNum(p.core.avgWin, 2) : '-',
     p.core.avgLoss != null ? fmtNum(p.core.avgLoss, 2) : '-',
   ]);
-
-  if (p.directionPlan) {
-    const d = p.directionPlan;
-    out.push([]);
-    out.push(['[봉판단 맞춤 추천 세팅 (Tab 현황)]']);
-    out.push(['추천레버리지', '안정배율', '최대배율', 'SL(1x%)', 'SL(추천배율%)', '반익절(1x%)', '반익절(추천배율%)', '반익R배수', '익절(1x%)', '익절(추천배율%)', '익절R배수', '손익분기승률(%)', '1x기대값(%)']);
-    out.push([
-      `${d.recLev}x`,
-      `${d.safeLev}x`,
-      `${d.maxLev}x`,
-      fmtNum(-d.sl1xPct, 2),
-      fmtNum(-d.slLevPct, 1),
-      fmtNum(d.partial1xPct, 2),
-      fmtNum(d.partialLevPct, 1),
-      `${d.partialRr}R`,
-      fmtNum(d.tp1xPct, 2),
-      fmtNum(d.tpLevPct, 1),
-      `${d.tpRr}R`,
-      fmtNum(d.breakEvenWr, 1),
-      fmtNum(d.planExp1x, 2),
-    ]);
-  }
 
   if (p.exitBreakdown.items.length) {
     out.push([]);
@@ -1818,7 +1590,7 @@ export function renderJsonReport(p: ReportPayload): string {
     feeRate: p.feeRate,
     refLev: p.refLev,
     fieldGuide: {
-      pct: '레버리지 적용 최종 수익률(%, 왕복 수수료 차감) — 반익절 시 1차/2차 비중 가중합, 1x 봉판단도 수수료 차감',
+      pct: '레버리지 적용 최종 수익률(%, 왕복 수수료 차감) — 반익절 시 1차/2차 비중 가중합',
       rawPct: '1배(무레버리지) 순수 가격 변동 수익률(%, 수수료 제외)',
       exitType: '청산 유형 분류 (반익+익절 / 반익반본 / 반익+손절 / 반익+기타 / 익절 / 손절 / 청산 / 보합/수동)',
       halfDone: '반익절 실행 여부 (true=실행, false=미실행, null=기록없음)',
@@ -1847,7 +1619,6 @@ export function renderJsonReport(p: ReportPayload): string {
       sets: p.sets,
       symbolBreakdown: p.symbolBreakdown,
     },
-    directionPlan: p.directionPlan,
     skillInsights: {
       partial: p.partial,
       timeframe: p.timeframe,

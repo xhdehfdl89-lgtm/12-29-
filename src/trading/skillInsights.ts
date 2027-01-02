@@ -1,4 +1,4 @@
-export type InsightSourceId = 'all' | 'game' | 'candle' | 'real' | 'virtual';
+export type InsightSourceId = 'all' | 'game' | 'real' | 'virtual';
 
 export interface TradeLike {
   id?: string;
@@ -79,108 +79,29 @@ export function isLiquidatedTrade(tr: TradeLike, pct?: number): boolean {
   return false;
 }
 
-const SINGLE_CANDLE_REASONS = new Set(['적중', '빗나감', '보합', '강제청산', '청산', '-']);
-
-export function isCandleTrailingTrade(tr: TradeLike): boolean {
-  if (
-    tr.trailUsedLev != null &&
-    Number.isFinite(Number(tr.trailUsedLev)) &&
-    Number(tr.trailUsedLev) > 0
-  ) {
-    return true;
-  }
-  if (typeof tr.trailPresetName === 'string' && tr.trailPresetName.trim().length > 0) {
-    return true;
-  }
-  if (tr.halfDone != null) return true;
-  if (tr.noHalfPct != null && Number.isFinite(Number(tr.noHalfPct))) return true;
-  if (tr.tpSweep && typeof tr.tpSweep === 'object' && Object.keys(tr.tpSweep).length > 0) {
-    return true;
-  }
-  const bars = Number(tr.barsHeld ?? tr.bars);
-  if (Number.isFinite(bars) && bars > 1) return true;
-  if (typeof tr.reason === 'string') {
-    const r = tr.reason.trim();
-    if (r && !SINGLE_CANDLE_REASONS.has(r)) {
-      if (
-        r.includes('반익') ||
-        r.includes('트레일') ||
-        r.includes('손절') ||
-        r.includes('익절') ||
-        r.includes('홀딩') ||
-        r.includes('본절') ||
-        r.includes('마감') ||
-        r.includes('SL') ||
-        r.includes('TP')
-      ) {
-        return true;
-      }
-    }
-  }
-  return false;
-}
-
-export function isCandleTradeSource(tr: TradeLike, mode?: InsightSourceId): boolean {
-  if (mode === 'candle') return true;
-  if (mode === 'game' || mode === 'real' || mode === 'virtual') return false;
-  if (tr.source === 'candle') return true;
-  if (typeof tr.sessId === 'string' && tr.sessId.length > 0) return true;
-  if (typeof tr.reason === 'string') {
-    const r = tr.reason.trim();
-    if (r === '적중' || r === '빗나감') return true;
-  }
-  return false;
-}
-
 export interface ResolvedTradeResult {
   pct: number;
   liquidated: boolean;
   won: boolean;
-  isCandleTrailing: boolean;
   isDirectionOnly: boolean;
 }
 
 export function resolveTradeResult(
   tr: TradeLike,
-  mode?: InsightSourceId,
-  feeRate?: number,
+  _mode?: InsightSourceId,
+  _feeRate?: number,
 ): ResolvedTradeResult {
   const levPct = Number.isFinite(Number(tr.pct))
     ? Math.max(-100, Number(tr.pct))
     : 0;
   const liquidated = isLiquidatedTrade(tr, levPct);
-  const isCandle = isCandleTradeSource(tr, mode);
-  const isCandleTrailing = isCandle && isCandleTrailingTrade(tr);
-  const isDirectionOnly = isCandle && !isCandleTrailing;
 
   if (liquidated) {
     return {
       pct: -100,
       liquidated: true,
       won: false,
-      isCandleTrailing,
-      isDirectionOnly,
-    };
-  }
-
-  if (isDirectionOnly) {
-    const raw1x =
-      tr.rawPct != null && Number.isFinite(Number(tr.rawPct))
-        ? Math.max(-100, Number(tr.rawPct))
-        : levPct;
-    const rawFee = Number(feeRate);
-    const fee =
-      feeRate != null && Number.isFinite(rawFee) ? Math.max(0, rawFee) : 0.05;
-    const ep = Number(tr.entry) || 0;
-    const xp = Number(tr.exit) || 0;
-    const fee1x = fee > 0 ? fee * (ep > 0 && xp > 0 ? 1 + xp / ep : 2) : 0;
-    const net1x = Math.max(-100, Math.round((raw1x - fee1x) * 100) / 100);
-    return {
-      pct: net1x,
-      liquidated: net1x <= -99.9,
-      won: net1x >= 0,
-      isCandleTrailing: false,
-      isDirectionOnly: true,
+      isDirectionOnly: false,
     };
   }
 
@@ -188,7 +109,6 @@ export function resolveTradeResult(
     pct: levPct,
     liquidated: false,
     won: levPct >= 0,
-    isCandleTrailing,
     isDirectionOnly: false,
   };
 }
@@ -448,8 +368,7 @@ export function computePartialAnalysis(trades: TradeLike[]): PartialAnalysis {
       halfHitCount++;
     } else if (
       tr.halfDone === false ||
-      ((!isCandleTradeSource(tr) || isCandleTrailingTrade(tr)) &&
-        typeof tr.reason === 'string' &&
+      (typeof tr.reason === 'string' &&
         (tr.reason.includes('초기손절') ||
           isLiquidatedReason(tr.reason) ||
           tr.reason.includes('손절(SL)')) &&
@@ -1150,7 +1069,7 @@ export function computeTpOptimization(
       winMfeP75_1x,
       lossMfeAvg1x,
       summary:
-        '반익절 % 최적화를 계산할 MFE·스윕 데이터가 아직 없습니다. 앞으로 게임/봉판단을 실행하면 각 목표%(3%~50%/없음)의 정밀 시뮬 결과가 자동 저장됩니다.',
+        '반익절 % 최적화를 계산할 MFE·스윕 데이터가 아직 없습니다. 앞으로 게임을 실행하면 각 목표%(3%~50%/없음)의 정밀 시뮬 결과가 자동 저장됩니다.',
     };
   }
 
@@ -1287,425 +1206,6 @@ export function computeTpOptimization(
     winMfeP50_1x,
     winMfeP75_1x,
     lossMfeAvg1x,
-    summary,
-  };
-}
-
-// ---------------------------------------------------------------------------
-// 6. 봉판단 방향 연습 전용: 최적 레버리지 / SL% / 반익절% / 익절% 계산기
-// ---------------------------------------------------------------------------
-export interface DirectionPlan {
-  total: number;
-  wins: number;
-  losses: number;
-  flats: number;
-  wr: number; // 순수 방향 적중률 (%)
-  avg1x: number; // 1배 방향 평균 수익률 (%)
-  cum1x: number; // 1배 복리 누적 수익률 (%)
-  avgWin1x: number | null;
-  avgLoss1x: number | null;
-  pf1x: number | null;
-  streak: {type: 'win' | 'loss' | 'none'; count: number};
-  maeTracked: number;
-  winMaeP50_1x: number | null;
-  winMaeP75_1x: number | null;
-  winMfeP50_1x: number | null;
-  winMfeP75_1x: number | null;
-  lossMaeAvg1x: number | null;
-  // 추천 4대 핵심 세팅 (실제 데이터 시뮬 기반)
-  recLev: number;
-  safeLev: number;
-  maxLev: number;
-  sl1xPct: number;
-  slLevPct: number;
-  partial1xPct: number;
-  partialLevPct: number;
-  partialRr: number;
-  tp1xPct: number;
-  tpLevPct: number;
-  tpRr: number;
-  // 추천 세팅 기대 성과
-  planWr: number;
-  planExp1x: number;
-  planAvgWin1x: number;
-  planAvgLoss1x: number;
-  planPf: number | null;
-  breakEvenWr: number;
-  planCumAtRecLev: number;
-  planMddAtRecLev: number;
-  confidence: 'none' | 'low' | 'mid' | 'high';
-  positiveEdge: boolean;
-  summary: string;
-}
-
-export function computeDirectionPlan(
-  trades: TradeLike[],
-  feeRate = 0.05,
-): DirectionPlan {
-  const fee = Math.max(0, Number(feeRate) || 0);
-  const fee1xRound = fee * 2; // e.g. 0.05% taker * 2 = 0.10%
-  const rows: {
-    raw: number;
-    net: number;
-    mae: number | null;
-    mfe: number | null;
-    isWin: boolean;
-  }[] = [];
-
-  let wins = 0;
-  let losses = 0;
-  let flats = 0;
-  let sum1x = 0;
-  let eq1x = 1;
-  let grossWin1x = 0;
-  let grossLoss1x = 0;
-  let maeTracked = 0;
-  const winMaes: number[] = [];
-  const winMfes: number[] = [];
-  const lossMaes: number[] = [];
-
-  for (const tr of trades) {
-    if (!tr) continue;
-    const trLev = Math.max(1, Number(tr.usedLev) || 5);
-    const liq = isLiquidatedTrade(tr);
-    const raw =
-      tr.rawPct != null && Number.isFinite(Number(tr.rawPct))
-        ? Number(tr.rawPct)
-        : Number.isFinite(Number(tr.pct))
-          ? Number(tr.pct) / trLev
-          : 0;
-    const ep = Number(tr.entry) || 0;
-    const xp = Number(tr.exit) || 0;
-    const fee1x = fee * (ep > 0 && xp > 0 ? 1 + xp / ep : 2);
-    const mae = getTradeMae1x(tr);
-    const mfe = getTradeMfe1x(tr);
-    if (mae != null || mfe != null) maeTracked++;
-
-    const effRaw = liq && raw >= 0 ? -Math.abs(100 / trLev) : raw;
-    const net1x = liq ? -100 : Math.max(-100, effRaw - fee1x);
-    const isWin = !liq && net1x > 1e-9;
-    if (liq) {
-      losses++;
-      grossLoss1x += Math.abs(raw < 0 ? Math.max(-100, raw - fee1x) : 100 / trLev);
-      if (mae != null) lossMaes.push(mae);
-    } else if (net1x > 1e-9) {
-      wins++;
-      grossWin1x += net1x;
-      if (mae != null) winMaes.push(mae);
-      if (mfe != null) winMfes.push(mfe);
-    } else if (net1x < -1e-9) {
-      losses++;
-      grossLoss1x += Math.abs(net1x);
-      if (mae != null) lossMaes.push(mae);
-    } else {
-      flats++;
-    }
-    sum1x += net1x;
-    eq1x = Math.max(0, eq1x * (1 + net1x / 100));
-    rows.push({raw: effRaw, net: net1x, mae, mfe, isWin});
-  }
-
-  const total = rows.length;
-  winMaes.sort((a, b) => a - b);
-  winMfes.sort((a, b) => a - b);
-  lossMaes.sort((a, b) => a - b);
-
-  const winMaeP50_1x = percentile(winMaes, 0.5);
-  const winMaeP75_1x = percentile(winMaes, 0.75);
-  const winMfeP50_1x = percentile(winMfes, 0.5);
-  const winMfeP75_1x = percentile(winMfes, 0.75);
-  const lossMaeAvg1x = lossMaes.length
-    ? lossMaes.reduce((a, b) => a + b, 0) / lossMaes.length
-    : null;
-
-  // 현재 연승/연패 계산 (수수료 차감 순수익 기준)
-  let streakType: 'win' | 'loss' | 'none' = 'none';
-  let streakCount = 0;
-  for (let i = rows.length - 1; i >= 0; i--) {
-    const r = rows[i].net;
-    if (Math.abs(r) <= 1e-9) {
-      if (streakType === 'none') continue;
-      break;
-    }
-    const t: 'win' | 'loss' = r > 0 ? 'win' : 'loss';
-    if (streakType === 'none') {
-      streakType = t;
-      streakCount = 1;
-    } else if (streakType === t) {
-      streakCount++;
-    } else {
-      break;
-    }
-  }
-
-  const wr = total ? (wins / total) * 100 : 0;
-  const avg1x = total ? sum1x / total : 0;
-  const cum1x = (eq1x - 1) * 100;
-  const avgWin1x = wins > 0 ? grossWin1x / wins : null;
-  const avgLoss1x = losses > 0 ? -grossLoss1x / losses : null;
-  const pf1x =
-    grossLoss1x > 0 ? grossWin1x / grossLoss1x : grossWin1x > 0 ? 99.99 : null;
-
-  const confidence: DirectionPlan['confidence'] =
-    total === 0 ? 'none' : total < 10 ? 'low' : total < 30 ? 'mid' : 'high';
-
-  // 표본이 너무 적으면 보수적인 기본 가이드 반환
-  if (total < 3) {
-    const defSl = 1.2;
-    const defLev = 3;
-    const defPr = 1.5;
-    const defTr = 2.5;
-    return {
-      total,
-      wins,
-      losses,
-      flats,
-      wr,
-      avg1x,
-      cum1x,
-      avgWin1x,
-      avgLoss1x,
-      pf1x,
-      streak: {type: streakType, count: streakCount},
-      maeTracked,
-      winMaeP50_1x,
-      winMaeP75_1x,
-      winMfeP50_1x,
-      winMfeP75_1x,
-      lossMaeAvg1x,
-      recLev: defLev,
-      safeLev: 2,
-      maxLev: 5,
-      sl1xPct: defSl,
-      slLevPct: Number((defSl * defLev).toFixed(1)),
-      partial1xPct: Number((defSl * defPr).toFixed(2)),
-      partialLevPct: Number((defSl * defPr * defLev).toFixed(1)),
-      partialRr: defPr,
-      tp1xPct: Number((defSl * defTr).toFixed(2)),
-      tpLevPct: Number((defSl * defTr * defLev).toFixed(1)),
-      tpRr: defTr,
-      planWr: wr,
-      planExp1x: avg1x,
-      planAvgWin1x: avgWin1x ?? 0,
-      planAvgLoss1x: avgLoss1x ?? 0,
-      planPf: pf1x,
-      breakEvenWr: 40,
-      planCumAtRecLev: 0,
-      planMddAtRecLev: 0,
-      confidence,
-      positiveEdge: false,
-      summary:
-        total === 0
-          ? '↑(롱) / ↓(숏)으로 봉 방향을 맞히면 내 적중률·변동폭에 맞춘 레버리지·손절·반익절·익절 %가 자동 계산됩니다.'
-          : `표본이 ${total}건이라 보수적 기본 세팅을 표시 중입니다. 10건 이상 쌓이면 내 데이터 기반으로 정밀 최적화됩니다.`,
-    };
-  }
-
-  // SL 후보(1배 가격 %) + 반익절 배수 + 최종 익절 배수 그리드 탐색
-  const slSet = new Set<number>([0.6, 0.8, 1.0, 1.2, 1.5, 2.0, 2.5, 3.0, 4.0]);
-  if (winMaeP75_1x != null && winMaeP75_1x > 0.2) {
-    const snapped = Math.max(
-      0.6,
-      Math.min(5.0, Math.round(winMaeP75_1x * 1.15 * 10) / 10),
-    );
-    slSet.add(snapped);
-  }
-  const slCandidates = Array.from(slSet).sort((a, b) => a - b);
-  const partialRrs = [1.5, 2.0, 2.5];
-  const tpRrs = [2.5, 3.0, 4.0, 5.0];
-
-  interface GridEval {
-    sl1x: number;
-    pRr: number;
-    tRr: number;
-    pWr: number;
-    exp1x: number;
-    avgWin: number;
-    avgLoss: number;
-    pf: number | null;
-    mdd1x: number;
-    score: number;
-    outcomes: number[];
-  }
-
-  let bestEval: GridEval | null = null;
-
-  for (const sl1x of slCandidates) {
-    for (const pRr of partialRrs) {
-      const p1x = sl1x * pRr;
-      for (const tRr of tpRrs) {
-        if (tRr < pRr + 0.5) continue;
-        const t1x = sl1x * tRr;
-
-        let eq = 1;
-        let pk = 1;
-        let mdd = 0;
-        let pWins = 0;
-        let gWin = 0;
-        let gLoss = 0;
-        let sum = 0;
-        const outcomes: number[] = [];
-
-        for (const r of rows) {
-          const mae = r.mae != null ? r.mae : r.raw < 0 ? Math.abs(r.raw) : 0;
-          const mfe = r.mfe != null ? r.mfe : r.raw > 0 ? r.raw : 0;
-
-          let out: number;
-          // 보수적 체결 순서: 역행이 SL에 닿았으면 손절 우선 처리
-          if (mae >= sl1x) {
-            out = -sl1x;
-          } else if (mfe >= t1x) {
-            // 반익절 50% + 최종익절 50%
-            out = 0.5 * p1x + 0.5 * t1x;
-          } else if (mfe >= p1x) {
-            // 반익절 50% 확보 후 남은 50%는 본절 보호(또는 마감 수익)
-            out = 0.5 * p1x + 0.5 * Math.max(0, r.raw);
-          } else {
-            out = r.raw;
-          }
-
-          out -= fee1xRound;
-          outcomes.push(out);
-          sum += out;
-          if (out >= 0) {
-            pWins++;
-            gWin += out;
-          } else {
-            gLoss += Math.abs(out);
-          }
-          eq = Math.max(0, eq * (1 + out / 100));
-          if (eq > pk) pk = eq;
-          const dd = pk > 0 ? (pk - eq) / pk : 1;
-          if (dd > mdd) mdd = dd;
-        }
-
-        const exp1x = sum / total;
-        const pLosses = total - pWins;
-        const avgWin = pWins > 0 ? gWin / pWins : 0;
-        const avgLoss = pLosses > 0 ? gLoss / pLosses : sl1x + fee1xRound;
-        const pf = gLoss > 0 ? gWin / gLoss : gWin > 0 ? 99.99 : null;
-        // 수익·MDD 균형 점수 + 손실만 있을 때 SL 과대 확장 방지
-        const score =
-          eq > 1
-            ? Math.log(eq) / (1 + 2.5 * mdd + 6 * mdd * mdd)
-            : exp1x - mdd * 15 - sl1x * 0.08;
-
-        if (!bestEval || score > bestEval.score) {
-          bestEval = {
-            sl1x,
-            pRr,
-            tRr,
-            pWr: (pWins / total) * 100,
-            exp1x,
-            avgWin,
-            avgLoss,
-            pf,
-            mdd1x: mdd * 100,
-            score,
-            outcomes,
-          };
-        }
-      }
-    }
-  }
-
-  const chosen = bestEval!;
-  const sl1xPct = Number(chosen.sl1x.toFixed(2));
-  const partial1xPct = Number((chosen.sl1x * chosen.pRr).toFixed(2));
-  const tp1xPct = Number((chosen.sl1x * chosen.tRr).toFixed(2));
-
-  // 실현 손익비 기준 손익분기 승률
-  const payoff =
-    chosen.avgLoss > 0 ? chosen.avgWin / chosen.avgLoss : chosen.pRr;
-  const breakEvenWr = payoff > 0 ? (1 / (1 + payoff)) * 100 : 50;
-
-  // 추천 레버리지: 보수적 fractional Kelly + 1회 1R 리스크 한도(5~7%) + 청산 안전 여유(<= 50/SL%)
-  const p = chosen.pWr / 100;
-  const kellyF = payoff > 0 ? p - (1 - p) / payoff : 0;
-  const positiveEdge = chosen.exp1x > 0 && kellyF > 0;
-  const liqCap = Math.max(1, Math.min(20, Math.floor(50 / Math.max(0.6, sl1xPct))));
-
-  let recLev = 1;
-  let safeLev = 1;
-  let maxLev = Math.min(liqCap, 4);
-
-  if (positiveEdge) {
-    const slFrac = sl1xPct / 100;
-    const kellyLev = kellyF / Math.max(0.004, slFrac);
-    const maxRiskPct = confidence === 'high' ? 7 : confidence === 'mid' ? 6 : 5;
-    const riskCap = Math.max(1, Math.floor(maxRiskPct / Math.max(0.6, sl1xPct)));
-    const confFactor = confidence === 'high' ? 0.30 : confidence === 'mid' ? 0.24 : 0.18;
-    const rawRec = Math.round(kellyLev * confFactor);
-    recLev = Math.max(2, Math.min(liqCap, riskCap, Math.max(2, rawRec)));
-    safeLev = Math.max(1, Math.min(recLev, Math.round(recLev * 0.65)));
-    maxLev = Math.max(recLev, Math.min(liqCap, Math.round(Math.min(liqCap, kellyLev * 0.45))));
-  } else {
-    recLev = 1;
-    safeLev = 1;
-    maxLev = Math.max(2, Math.min(liqCap, 3));
-  }
-
-  // 추천 레버리지 적용 시 예상 복리 / MDD 시뮬
-  let eqR = 1;
-  let pkR = 1;
-  let mddR = 0;
-  for (const out1x of chosen.outcomes) {
-    const r = Math.max(-100, out1x * recLev);
-    eqR = Math.max(0, eqR * (1 + r / 100));
-    if (eqR > pkR) pkR = eqR;
-    const dd = pkR > 0 ? (pkR - eqR) / pkR : 1;
-    if (dd > mddR) mddR = dd;
-  }
-  const planCumAtRecLev = (eqR - 1) * 100;
-  const planMddAtRecLev = mddR * 100;
-
-  const slLevPct = Number((sl1xPct * recLev).toFixed(1));
-  const partialLevPct = Number((partial1xPct * recLev).toFixed(1));
-  const tpLevPct = Number((tp1xPct * recLev).toFixed(1));
-
-  const summary = positiveEdge
-    ? `적중률 ${wr.toFixed(1)}% · ${recLev}x 기준 SL -${sl1xPct.toFixed(2)}%(-${slLevPct}%) → 반익 +${partial1xPct.toFixed(2)}%(+${partialLevPct}% · ${chosen.pRr}R) → 익절 +${tp1xPct.toFixed(2)}%(+${tpLevPct}% · ${chosen.tRr}R)`
-    : `현재 1배 기대값이 낮아 1x 저배율로 방향 적중률(손익분기 ${breakEvenWr.toFixed(1)}%)을 먼저 올리는 것을 권장합니다.`;
-
-  return {
-    total,
-    wins,
-    losses,
-    flats,
-    wr,
-    avg1x,
-    cum1x,
-    avgWin1x,
-    avgLoss1x,
-    pf1x,
-    streak: {type: streakType, count: streakCount},
-    maeTracked,
-    winMaeP50_1x,
-    winMaeP75_1x,
-    winMfeP50_1x,
-    winMfeP75_1x,
-    lossMaeAvg1x,
-    recLev,
-    safeLev,
-    maxLev,
-    sl1xPct,
-    slLevPct,
-    partial1xPct,
-    partialLevPct,
-    partialRr: chosen.pRr,
-    tp1xPct,
-    tpLevPct,
-    tpRr: chosen.tRr,
-    planWr: chosen.pWr,
-    planExp1x: chosen.exp1x,
-    planAvgWin1x: chosen.avgWin,
-    planAvgLoss1x: -chosen.avgLoss,
-    planPf: chosen.pf,
-    breakEvenWr,
-    planCumAtRecLev,
-    planMddAtRecLev,
-    confidence,
-    positiveEdge,
     summary,
   };
 }

@@ -21,6 +21,7 @@ export interface TrailCfg {
   trailMode: "gap" | "step" | "lock";
   timeHalfBars: number;
   earlyLockDelayBars?: number;
+  earlyLockTriggerPct?: number;
 }
 
 export interface TrailPreset {
@@ -35,7 +36,7 @@ export interface NextSetTrailQueue {
   id: string;
   label: string;
   cfg: TrailCfg;
-  targetMode: "game" | "candle";
+  targetMode: "game";
   queuedAt: number;
 }
 
@@ -71,6 +72,7 @@ interface DraftValues {
   gapPct: string;
   timeHalf: string;
   earlyLockDelay: string;
+  earlyLockTrigger: string;
 }
 
 function clampRound(val: number, min: number, max: number, digits = 1): number {
@@ -97,7 +99,8 @@ function makeDraft(cfg: TrailCfg): DraftValues {
     cfg.trailUnit === "rr"
       ? clampRound(slRoe * (Number(cfg.trailGapRr) || 1.5), 1, 100, 1)
       : clampRound(Number(cfg.trailGapPct ?? 10), 1, 100, 1);
-  const delayBars = Math.max(1, Math.min(50, Math.round(Number(cfg.earlyLockDelayBars ?? 3) || 3)));
+  const delayBars = Math.max(1, Math.min(50, Math.round(Number(cfg.earlyLockDelayBars ?? 10) || 10)));
+  const triggerPct = clampRound(Number(cfg.earlyLockTriggerPct ?? 10) || 10, 0.5, 100, 1);
   return {
     sl: String(slRoe),
     half: String(hr),
@@ -106,58 +109,40 @@ function makeDraft(cfg: TrailCfg): DraftValues {
     gapPct: String(gapPctVal),
     timeHalf: String(Math.round(Number(cfg.timeHalfBars) || 0)),
     earlyLockDelay: String(delayBars),
+    earlyLockTrigger: String(triggerPct),
   };
 }
 
-function SimpleNumberRow(props: {
-  label: string;
-  badge?: string;
-  hint: string;
+function InlineNum(props: {
   value: string;
   unit: string;
+  label: string;
   min: number;
   max: number;
   step: number;
   onChange: (raw: string) => void;
   onBlur: () => void;
-  controls?: React.ReactNode;
 }) {
-  const { label, badge, hint, value, unit, min, max, step, onChange, onBlur, controls } = props;
+  const { value, unit, label, min, max, step, onChange, onBlur } = props;
   return (
-    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 py-3 border-b border-slate-800/80 last:border-b-0">
-      <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-center gap-2">
-          {badge && (
-            <span className="px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-400/35 text-[10px] font-bold text-sky-300">
-              {badge}
-            </span>
-          )}
-          <span className="text-[13.5px] font-semibold text-slate-100">{label}</span>
-          {controls}
-        </div>
-        <p className="mt-1 text-[11.5px] leading-relaxed text-slate-400">{hint}</p>
-      </div>
-      <div className="flex items-center gap-2 shrink-0">
-        <input
-          type="number"
-          inputMode="decimal"
-          min={min}
-          max={max}
-          step={step}
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          onBlur={onBlur}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              e.currentTarget.blur();
-            }
-          }}
-          aria-label={label}
-          className="w-22 h-9 rounded-lg border border-slate-700 bg-[#080c14] px-2.5 text-right font-mono-num text-[14px] font-semibold text-white outline-none focus:border-sky-400 focus:ring-2 focus:ring-sky-400/20"
-        />
-        <span className="w-6 text-[12.5px] font-medium text-slate-400">{unit}</span>
-      </div>
-    </div>
+    <span className="inline-flex items-center gap-1 align-middle">
+      <input
+        type="number"
+        inputMode="decimal"
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        aria-label={label}
+        onChange={(e) => onChange(e.target.value)}
+        onBlur={onBlur}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") e.currentTarget.blur();
+        }}
+        className="w-16 h-8 rounded-lg border border-slate-600/80 bg-[#070b12] px-2 text-right font-mono-num text-[14px] font-bold text-white outline-none focus:border-sky-400 focus:ring-2 focus:ring-sky-400/20"
+      />
+      <span className="text-[12.5px] font-semibold text-slate-300">{unit}</span>
+    </span>
   );
 }
 
@@ -186,7 +171,7 @@ export const TrailStrategyModal: React.FC<TrailStrategyModalProps> = ({
 }) => {
   const [draft, setDraft] = useState<DraftValues>(() => makeDraft(cfg));
   const [customName, setCustomName] = useState("");
-  const [showAdvanced, setShowAdvanced] = useState(false);
+  const [showMore, setShowMore] = useState(false);
 
   useEffect(() => {
     if (open) {
@@ -211,6 +196,7 @@ export const TrailStrategyModal: React.FC<TrailStrategyModalProps> = ({
     cfg.trailMode,
     cfg.timeHalfBars,
     cfg.earlyLockDelayBars,
+    cfg.earlyLockTriggerPct,
   ]);
 
   useEffect(() => {
@@ -236,14 +222,14 @@ export const TrailStrategyModal: React.FC<TrailStrategyModalProps> = ({
   const isLockOnly = cfg.trailMode === "lock";
   const isNoHalf = isLockOnly || cfg.noHalf || Number(cfg.halfRatio) === 0;
   const halfPct = isNoHalf ? 0 : Math.round((Number(cfg.halfRatio) || 0.5) * 100);
-  const styleKey: "partial" | "trail" | "lock" = isLockOnly
+  const styleKey: "lock" | "partial" | "trail" = isLockOnly
     ? "lock"
     : isNoHalf
       ? "trail"
       : "partial";
 
   const earlyLockOn = isLockOnly ? true : cfg.earlyLock !== false;
-  const delayBars = Math.max(1, Math.min(50, Math.round(Number(cfg.earlyLockDelayBars ?? 3) || 3)));
+  const delayBars = Math.max(1, Math.min(50, Math.round(Number(cfg.earlyLockDelayBars ?? 10) || 10)));
   const tpRoe =
     cfg.tpMode === "rr"
       ? slRoe * (Number(cfg.tpRrMult) || 2)
@@ -254,21 +240,23 @@ export const TrailStrategyModal: React.FC<TrailStrategyModalProps> = ({
     cfg.lockMode === "rr"
       ? clampRound(slRoe * (Number(cfg.lockRr) || 0), -50, 50, 1)
       : Number(cfg.lockPct ?? 1);
-  const lock1x = effLockRoe / safeLev;
-  const earlyTrigRoe = effLockRoe > 0 ? Math.max(0.5, effLockRoe) : 1;
+  const earlyTrigRoe = clampRound(
+    Number(cfg.earlyLockTriggerPct ?? 10) || 10,
+    0.5,
+    100,
+    1,
+  );
+  const earlyTrig1x = earlyTrigRoe / safeLev;
 
   const gapRoe =
     cfg.trailUnit === "rr"
       ? slRoe * (Number(cfg.trailGapRr) || 1.5)
       : Number(cfg.trailGapPct ?? 10);
+  const gap1x = gapRoe / safeLev;
   const feeWarn = feeRoe >= slRoe - 0.5;
 
-  const lockText =
-    effLockRoe === 0
-      ? "본전(0%)"
-      : effLockRoe > 0
-        ? `+${effLockRoe}% (가격 +${lock1x.toFixed(2)}%)`
-        : `${effLockRoe}%`;
+  const lockLabel =
+    effLockRoe === 0 ? "본전(0%)" : effLockRoe > 0 ? `+${effLockRoe}%` : `${effLockRoe}%`;
 
   const setField = (
     key: keyof DraftValues,
@@ -301,7 +289,7 @@ export const TrailStrategyModal: React.FC<TrailStrategyModalProps> = ({
     onUpdateCfg(apply(finalVal));
   };
 
-  const handleStyleSwitch = (nextStyle: "partial" | "trail" | "lock") => {
+  const handleStyleSwitch = (nextStyle: "lock" | "partial" | "trail") => {
     const pctBase: Partial<TrailCfg> = {
       earlyLock: true,
       tpMode: cfg.tpMode === "close" ? "close" : "pct",
@@ -318,9 +306,7 @@ export const TrailStrategyModal: React.FC<TrailStrategyModalProps> = ({
         noHalf: true,
         halfRatio: 0,
         tpMode: "pct",
-        tpRoePct: clampRound(effLockRoe > 0 ? effLockRoe : 1, 0.5, 100, 1),
-        lockMode: "roe",
-        lockPct: clampRound(effLockRoe, -50, 50, 1),
+        tpRoePct: clampRound(Math.max(effLockRoe > 0 ? effLockRoe : 1, earlyTrigRoe), 0.5, 100, 1),
       });
     } else if (nextStyle === "trail") {
       onUpdateCfg({
@@ -361,39 +347,30 @@ export const TrailStrategyModal: React.FC<TrailStrategyModalProps> = ({
         role="dialog"
         aria-modal="true"
         aria-labelledby="trail-modal-title"
-        className="w-[min(94vw,940px)] max-h-[88vh] flex flex-col rounded-2xl border border-slate-700/80 bg-[#0b101b] text-slate-100 shadow-[0_28px_80px_rgba(0,0,0,0.88)] overflow-hidden"
+        className="w-[min(94vw,680px)] max-h-[88vh] flex flex-col rounded-2xl border border-slate-700/80 bg-[#0b101b] text-slate-100 shadow-[0_28px_80px_rgba(0,0,0,0.88)] overflow-hidden"
         onMouseDown={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="shrink-0 flex flex-wrap items-center justify-between gap-4 px-6 py-4 border-b border-slate-800">
+        <div className="shrink-0 flex items-center justify-between gap-3 px-6 py-4 border-b border-slate-800">
           <div className="min-w-0">
-            <h2 id="trail-modal-title" className="text-[18px] font-bold tracking-tight text-white">
-              자동 손절 상향 · 반익절 · 추세 추적 설정
+            <h2 id="trail-modal-title" className="text-[17px] font-bold tracking-tight text-white">
+              자동 손절 · 익절 규칙
             </h2>
-            <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[12px] text-slate-400">
-              <span>{isGameMode ? "랜덤게임" : "봉판단"}</span>
-              <span aria-hidden="true">·</span>
-              <span className="font-mono-num">세트 #{curSetNo} ({curSetProg}/{setSize}판)</span>
-              <span aria-hidden="true">·</span>
-              <span>
-                적용 중:{" "}
-                <strong className="font-semibold text-emerald-300">
-                  {cfg.presetLabel || "직접 설정"}
-                </strong>
-              </span>
-            </div>
+            <p className="mt-0.5 text-[12px] text-slate-400">
+              랜덤게임 · {safeLev}배 기준 · 세트 #{curSetNo} ({curSetProg}/{setSize}판)
+            </p>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2.5 shrink-0">
             <div
               role="group"
-              aria-label="전략 적용 시점"
-              className="inline-flex items-center rounded-lg border border-slate-700/80 bg-[#070a12] p-1"
+              aria-label="적용 시점"
+              className="inline-flex items-center rounded-lg border border-slate-700/80 bg-[#070a12] p-0.5"
             >
               <button
                 type="button"
                 onClick={() => onChangeQueueMode("now")}
-                className={`px-3 h-7.5 rounded-md text-[12px] font-semibold whitespace-nowrap transition-colors ${
+                className={`px-2.5 h-7 rounded-md text-[11.5px] font-semibold whitespace-nowrap cursor-pointer ${
                   queueMode === "now"
                     ? "bg-emerald-500/20 text-emerald-200 border border-emerald-400/40"
                     : "text-slate-400 hover:text-slate-200 border border-transparent"
@@ -404,560 +381,556 @@ export const TrailStrategyModal: React.FC<TrailStrategyModalProps> = ({
               <button
                 type="button"
                 onClick={() => onChangeQueueMode("next")}
-                className={`px-3 h-7.5 rounded-md text-[12px] font-semibold whitespace-nowrap transition-colors ${
+                className={`px-2.5 h-7 rounded-md text-[11.5px] font-semibold whitespace-nowrap cursor-pointer ${
                   queueMode === "next"
                     ? "bg-amber-500/20 text-amber-200 border border-amber-400/40"
                     : "text-slate-400 hover:text-slate-200 border border-transparent"
                 }`}
               >
-                다음 세트부터
+                다음 세트
               </button>
             </div>
-
             <button
               type="button"
               onClick={onClose}
               aria-label="닫기"
-              className="inline-flex items-center justify-center w-8.5 h-8.5 rounded-lg border border-slate-700/80 bg-slate-900/70 text-slate-300 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
+              className="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-slate-700/80 bg-slate-900/70 text-slate-300 hover:text-white hover:bg-slate-800 cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
         </div>
 
-        {/* Queued notice */}
         {nextSetTrail && (
-          <div className="shrink-0 flex items-center justify-between gap-4 px-6 py-2 border-b border-amber-500/30 bg-amber-500/10 text-[12px] text-amber-100">
+          <div className="shrink-0 flex items-center justify-between gap-3 px-6 py-2 border-b border-amber-500/30 bg-amber-500/10 text-[12px] text-amber-100">
             <span>
-              다음 세트(#{curSetNo + 1}) 시작 시{" "}
-              <strong className="font-semibold text-amber-300">{nextSetTrail.label}</strong> 전략으로 바뀝니다.
+              다음 세트(#{curSetNo + 1})부터{" "}
+              <strong className="font-semibold text-amber-300">{nextSetTrail.label}</strong> 적용 예정
             </span>
             <button
               type="button"
               onClick={onCancelQueue}
               className="shrink-0 text-[11.5px] font-semibold text-amber-300 hover:text-white underline cursor-pointer"
             >
-              예약 취소
+              취소
             </button>
           </div>
         )}
 
         {/* Body */}
-        <div className="flex-1 min-h-0 overflow-y-auto scroll-thin px-6 py-5">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 items-start">
-            {/* Left column: 4 Clean Presets + Custom Combos */}
-            <section className="lg:col-span-5 space-y-5">
-              <div>
-                <div className="flex items-baseline justify-between gap-2 mb-3">
-                  <h3 className="text-[14px] font-bold text-white">빠른 선택 (4가지)</h3>
-                  <span className="text-[11.5px] text-slate-400">
-                    {queueMode === "next" ? "다음 세트 예약" : "누르면 바로 적용"}
-                  </span>
-                </div>
-
-                <div className="space-y-2.5">
-                  {presets.map((pr) => {
-                    const isActive = sameCfg(cfg, pr.cfg);
-                    const isQueued = nextSetTrail?.id === pr.id;
-                    const isPrimary = pr.id === "darvas_1pct";
-                    return (
-                      <button
-                        key={pr.id}
-                        type="button"
-                        onClick={() => onApplyPreset(pr)}
-                        className={`w-full text-left rounded-xl border p-3.5 transition-colors cursor-pointer ${
-                          isActive
-                            ? "border-emerald-400/75 bg-emerald-500/12"
-                            : isQueued
-                              ? "border-amber-400/70 bg-amber-500/10"
-                              : isPrimary
-                                ? "border-sky-400/45 bg-sky-500/[0.08] hover:border-sky-400/75 hover:bg-sky-500/[0.13]"
-                                : "border-slate-800 bg-[#0f1624] hover:border-slate-600 hover:bg-[#141d2e]"
-                        }`}
-                      >
-                        <div className="flex items-baseline justify-between gap-2">
-                          <span className="text-[14px] font-bold text-white">{pr.label}</span>
-                          <span
-                            className={`text-[11px] font-semibold whitespace-nowrap ${
-                              isActive
-                                ? "text-emerald-300"
-                                : isQueued
-                                  ? "text-amber-300"
-                                  : isPrimary
-                                    ? "text-sky-300"
-                                    : "text-slate-400"
-                            }`}
-                          >
-                            {isQueued ? "예약됨" : isActive ? "적용 중" : pr.tag}
-                          </span>
-                        </div>
-                        <p className="mt-1.5 text-[11.5px] leading-relaxed text-slate-300/90">
-                          {pr.desc}
-                        </p>
-                        <div className="mt-2 pt-2 border-t border-slate-800/80 font-mono-num text-[10.5px] text-slate-400">
-                          {formatShort(pr.cfg)}
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Saved custom combos */}
-              <div className="pt-4 border-t border-slate-800">
-                <div className="flex items-baseline justify-between gap-2 mb-2.5">
-                  <h3 className="text-[13px] font-bold text-slate-200">내가 저장한 설정</h3>
-                  <span className="font-mono-num text-[11px] text-slate-400">
-                    {customPresets.length} / 6
-                  </span>
-                </div>
-
-                {customPresets.length > 0 && (
-                  <div className="space-y-1.5 mb-2.5">
-                    {customPresets.map((pr) => {
-                      const isActive = sameCfg(cfg, pr.cfg);
-                      const isQueued = nextSetTrail?.id === pr.id;
-                      return (
-                        <div
-                          key={pr.id}
-                          className={`flex items-center gap-2 rounded-lg border px-3 py-2 ${
-                            isActive
-                              ? "border-emerald-400/70 bg-emerald-500/12"
-                              : isQueued
-                                ? "border-amber-400/65 bg-amber-500/10"
-                                : "border-slate-800 bg-[#0f1624]"
+        <div className="flex-1 min-h-0 overflow-y-auto scroll-thin px-6 py-5 space-y-5">
+          {/* Quick Presets */}
+          <div>
+            <div className="text-[12px] font-bold text-slate-300 mb-2">빠르게 고르기</div>
+            <div className="grid grid-cols-2 gap-2">
+              {presets.map((pr) => {
+                const isActive = sameCfg(cfg, pr.cfg);
+                const isQueued = nextSetTrail?.id === pr.id;
+                return (
+                  <button
+                    key={pr.id}
+                    type="button"
+                    onClick={() => onApplyPreset(pr)}
+                    className={`text-left rounded-xl border px-3 py-2.5 transition-colors cursor-pointer ${
+                      isActive
+                        ? "border-emerald-400/75 bg-emerald-500/12"
+                        : isQueued
+                          ? "border-amber-400/70 bg-amber-500/10"
+                          : "border-slate-800 bg-[#0f1624] hover:border-slate-600"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="text-[13px] font-bold text-white truncate">{pr.label}</span>
+                      {(isActive || isQueued) && (
+                        <span
+                          className={`text-[10px] font-bold shrink-0 ${
+                            isQueued ? "text-amber-300" : "text-emerald-300"
                           }`}
                         >
-                          <button
-                            type="button"
-                            onClick={() => onApplyPreset(pr)}
-                            className="flex-1 min-w-0 text-left cursor-pointer"
-                          >
-                            <div className="text-[12.5px] font-semibold text-white truncate">
-                              {pr.label}
-                            </div>
-                            <div className="mt-0.5 font-mono-num text-[10.5px] text-slate-400 truncate">
-                              {formatShort(pr.cfg)}
-                            </div>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onDeleteCustom(pr.id)}
-                            aria-label={`${pr.label} 삭제`}
-                            className="shrink-0 w-7 h-7 rounded-md text-[15px] leading-none text-slate-400 hover:text-rose-300 hover:bg-rose-500/15 cursor-pointer"
-                          >
-                            ×
-                          </button>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-
-                <form onSubmit={handleSave} className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    maxLength={12}
-                    value={customName}
-                    onChange={(e) => setCustomName(e.target.value)}
-                    placeholder="설정 이름 (예: +1% 다바스)"
-                    className="flex-1 min-w-0 h-9 rounded-lg border border-slate-700 bg-[#080c14] px-3 text-[12.5px] text-white placeholder:text-slate-500 outline-none focus:border-sky-400 focus:ring-2 focus:ring-sky-400/20"
-                  />
-                  <button
-                    type="submit"
-                    className="shrink-0 h-9 px-3.5 rounded-lg border border-sky-400/50 bg-sky-500/20 hover:bg-sky-500/30 text-[12.5px] font-semibold text-sky-100 whitespace-nowrap cursor-pointer"
-                  >
-                    저장
+                          {isQueued ? "예약" : "선택됨"}
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-1 text-[11px] leading-snug text-slate-400">{pr.desc}</p>
                   </button>
-                </form>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 3 Plain-Korean Rules */}
+          <div className="space-y-3">
+            {/* Step 1: Initial Stop Loss */}
+            <div className="rounded-xl border border-slate-800 bg-[#080d17] px-4 py-3.5">
+              <div className="flex items-center gap-2 mb-1.5">
+                <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-rose-500/20 border border-rose-400/40 text-[11px] font-extrabold text-rose-300">
+                  1
+                </span>
+                <span className="text-[13.5px] font-bold text-white">처음 손절</span>
               </div>
-            </section>
-
-            {/* Right column: 3-Stage Step-by-Step Rules (all in %) */}
-            <section className="lg:col-span-7 lg:pl-6 lg:border-l lg:border-slate-800 space-y-4">
-              <div>
-                <div className="flex items-baseline justify-between gap-2 mb-2">
-                  <h3 className="text-[14px] font-bold text-white">매매 진행 방식</h3>
-                  <span className="font-mono-num text-[11.5px] text-slate-400">
-                    {safeLev}배 기준 · 왕복 수수료 {feeRoe.toFixed(1)}%
-                  </span>
-                </div>
-
-                {/* 3 clear workflow buttons */}
-                <div className="grid grid-cols-3 gap-2">
-                  {[
-                    {
-                      id: "partial" as const,
-                      title: "SL상향 → 반익 → 추세",
-                      sub: `${delayBars}봉후 SL↑ 후 반익절+다바스`,
-                    },
-                    {
-                      id: "trail" as const,
-                      title: "SL상향 → 전량 추세",
-                      sub: "반익절 없이 전량 다바스·추적",
-                    },
-                    {
-                      id: "lock" as const,
-                      title: `${delayBars}봉 후 SL만 올림`,
-                      sub: "반익절·추적 없이 SL만 상향",
-                    },
-                  ].map((m) => (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => handleStyleSwitch(m.id)}
-                      className={`rounded-xl border px-3 py-2.5 text-left transition-colors cursor-pointer ${
-                        styleKey === m.id
-                          ? "border-sky-400/75 bg-sky-500/15 text-white"
-                          : "border-slate-800 bg-[#0f1624] text-slate-300 hover:border-slate-600"
-                      }`}
-                    >
-                      <div className="text-[12.5px] font-bold">{m.title}</div>
-                      <div className="mt-0.5 text-[10.5px] text-slate-400 leading-snug">{m.sub}</div>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Essential inputs in chronological execution order */}
-              <div className="rounded-xl border border-slate-800/90 bg-[#080d17] px-4 py-1">
-                <SimpleNumberRow
-                  label="초기 손절 폭"
-                  hint={`진입 직후 방향이 틀렸을 때 최대 손실 한도 (${safeLev}배에서 가격 ${sl1x.toFixed(2)}% 역행 시 정리)`}
+              <div className="flex flex-wrap items-center gap-2 pl-7 text-[13px] text-slate-200 leading-relaxed">
+                <span>예상과 반대로 가도 최대</span>
+                <span className="text-rose-300 font-bold">-</span>
+                <InlineNum
                   value={draft.sl}
                   unit="%"
+                  label="처음 손절"
                   min={0.5}
                   max={99}
                   step={0.5}
-                  onChange={(raw) =>
-                    setField("sl", raw, 0.5, 99, 1, (n) => ({
-                      initSlPct: n,
-                    }))
-                  }
-                  onBlur={() =>
-                    blurField("sl", 5, 0.5, 99, 1, (n) => ({
-                      initSlPct: n,
-                    }))
-                  }
+                  onChange={(raw) => setField("sl", raw, 0.5, 99, 1, (n) => ({ initSlPct: n }))}
+                  onBlur={() => blurField("sl", 5, 0.5, 99, 1, (n) => ({ initSlPct: n }))}
                 />
+                <span>까지만 잃고 자동으로 끝냅니다.</span>
+              </div>
+              <p className="mt-1.5 pl-7 text-[11px] text-slate-400 font-mono-num">
+                {safeLev}배 기준 실제 가격 약 -{sl1x.toFixed(2)}% 움직이면 손절 · 왕복 수수료 약 {feeRoe.toFixed(1)}% 포함
+              </p>
+            </div>
 
-                {/* Stage 1: Delayed SL raise (default 3 bars after entry) */}
-                <SimpleNumberRow
-                  badge={earlyLockOn ? `1단계 · ${delayBars}봉 이후` : "1단계 · 꺼짐"}
-                  label="방향 맞으면 올릴 SL 지점"
-                  hint={
-                    earlyLockOn
-                      ? `목표 수익률을 기다리지 않고, 진입봉 이후 ${delayBars}봉부터 수익 +${earlyTrigRoe.toFixed(1)}% 이상 나면 스탑로스를 ${lockText}으로 올립니다.`
-                      : "조기 SL 상향이 꺼져 있습니다. 목표 수익률에 도달한 뒤에야 SL이 올라갑니다."
-                  }
-                  controls={
-                    !isLockOnly ? (
-                      <button
-                        type="button"
-                        onClick={() => onUpdateCfg({ earlyLock: !earlyLockOn })}
-                        className={`px-2 h-5 rounded text-[10.5px] font-semibold border cursor-pointer ${
-                          earlyLockOn
-                            ? "border-emerald-400/50 bg-emerald-500/20 text-emerald-200"
-                            : "border-slate-700 bg-slate-800 text-slate-400"
-                        }`}
-                      >
-                        {earlyLockOn ? `${delayBars}봉 이후 자동 켜짐` : "꺼짐"}
-                      </button>
-                    ) : undefined
-                  }
-                  value={draft.lockPct}
-                  unit="%"
-                  min={-50}
-                  max={50}
-                  step={0.5}
-                  onChange={(raw) =>
-                    setField("lockPct", raw, -50, 50, 1, (n) => ({
-                      lockMode: "roe",
-                      lockPct: n,
-                      ...(isLockOnly && n >= 0.5 ? { tpMode: "pct", tpRoePct: n } : {}),
-                    }))
-                  }
-                  onBlur={() =>
-                    blurField("lockPct", 1, -50, 50, 1, (n) => ({
-                      lockMode: "roe",
-                      lockPct: n,
-                      ...(isLockOnly && n >= 0.5 ? { tpMode: "pct", tpRoePct: n } : {}),
-                    }))
-                  }
-                />
-
-                {earlyLockOn && (
-                  <SimpleNumberRow
-                    label="SL 상향 시작 봉"
-                    hint={`진입봉 이후 ${delayBars}봉째부터 수익 +${earlyTrigRoe.toFixed(1)}% 도달 시 SL을 ${lockText}으로 올립니다. (기본 3봉, 1 = 바로 다음 봉)`}
-                    value={draft.earlyLockDelay}
-                    unit="봉"
-                    min={1}
-                    max={50}
-                    step={1}
-                    onChange={(raw) =>
-                      setField("earlyLockDelay", raw, 1, 50, 0, (n) => ({
-                        earlyLockDelayBars: Math.round(n),
-                      }))
-                    }
-                    onBlur={() =>
-                      blurField("earlyLockDelay", 3, 1, 50, 0, (n) => ({
-                        earlyLockDelayBars: Math.round(n),
-                      }))
-                    }
-                  />
+            {/* Step 2: Raise SL Rule (OR condition) */}
+            <div className="rounded-xl border border-slate-800 bg-[#080d17] px-4 py-3.5">
+              <div className="flex items-center justify-between gap-2 mb-1.5">
+                <div className="flex items-center gap-2">
+                  <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-sky-500/20 border border-sky-400/40 text-[11px] font-extrabold text-sky-300">
+                    2
+                  </span>
+                  <span className="text-[13.5px] font-bold text-white">손절선(SL) 올리기</span>
+                </div>
+                {!isLockOnly && (
+                  <button
+                    type="button"
+                    onClick={() => onUpdateCfg({ earlyLock: !earlyLockOn })}
+                    className={`px-2.5 h-6 rounded-md text-[11px] font-bold border cursor-pointer ${
+                      earlyLockOn
+                        ? "border-emerald-400/50 bg-emerald-500/20 text-emerald-200"
+                        : "border-slate-700 bg-slate-800 text-slate-400"
+                    }`}
+                  >
+                    {earlyLockOn ? "켜짐" : "꺼짐"}
+                  </button>
                 )}
+              </div>
 
-                {/* Stage 2: Partial TP / Trend start target */}
-                {styleKey !== "lock" &&
-                  (cfg.tpMode === "close" ? (
-                    <div className="flex items-center justify-between py-3 border-b border-slate-800/80">
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <span className="px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-400/35 text-[10px] font-bold text-sky-300">
-                            2단계 · 경과 후
-                          </span>
-                          <span className="text-[13.5px] font-semibold text-slate-100">
-                            {styleKey === "partial" ? "반익절 시점" : "추세 추적 시작 시점"}
-                          </span>
-                        </div>
-                        <p className="mt-1 text-[11.5px] text-slate-400">
-                          첫 수익 마감 봉에서 바로 2단계로 넘어갑니다.
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => onUpdateCfg({ tpMode: "pct" })}
-                        className="px-2.5 h-8 rounded-lg border border-slate-700 text-[11.5px] text-sky-300 hover:bg-slate-800 cursor-pointer"
-                      >
-                        % 목표로 바꾸기
-                      </button>
-                    </div>
-                  ) : (
-                    <SimpleNumberRow
-                      badge="2단계 · 경과 후"
-                      label={styleKey === "partial" ? "반익절 목표 수익률" : "추세 추적 시작 수익률"}
-                      hint={
-                        styleKey === "partial"
-                          ? `1단계 SL 방어를 켠 상태로 보다가 수익 +${tpRoe.toFixed(1)}% (가격 +${tp1x.toFixed(2)}%) 도달 시 ${halfPct}%를 반익절합니다.`
-                          : `1단계 SL 방어를 켠 상태로 보다가 수익 +${tpRoe.toFixed(1)}% 도달 시 다바스/고점 추적을 시작합니다.`
-                      }
-                      value={draft.tpPct}
+              {earlyLockOn ? (
+                <>
+                  <div className="flex flex-wrap items-center gap-2 pl-7 text-[13px] text-slate-200 leading-relaxed">
+                    <span>수익이</span>
+                    <span className="text-emerald-300 font-bold">+</span>
+                    <InlineNum
+                      value={draft.earlyLockTrigger}
                       unit="%"
+                      label="SL 올릴 수익 조건"
                       min={0.5}
                       max={100}
                       step={0.5}
                       onChange={(raw) =>
-                        setField("tpPct", raw, 0.5, 100, 1, (n) => ({
-                          tpMode: "pct",
-                          tpRoePct: n,
+                        setField("earlyLockTrigger", raw, 0.5, 100, 1, (n) => ({
+                          earlyLockTriggerPct: n,
                         }))
                       }
                       onBlur={() =>
-                        blurField("tpPct", 10, 0.5, 100, 1, (n) => ({
-                          tpMode: "pct",
-                          tpRoePct: n,
+                        blurField("earlyLockTrigger", 10, 0.5, 100, 1, (n) => ({
+                          earlyLockTriggerPct: n,
                         }))
                       }
                     />
-                  ))}
-
-                {styleKey === "partial" && (
-                  <SimpleNumberRow
-                    label="반익절 비중"
-                    hint={`+${tpRoe.toFixed(1)}% 도달 시 ${halfPct}%를 먼저 익절하고, 나머지 ${100 - halfPct}%로 3단계 추세를 먹습니다.`}
-                    value={draft.half}
-                    unit="%"
-                    min={5}
-                    max={90}
-                    step={5}
-                    onChange={(raw) =>
-                      setField("half", raw, 5, 90, 0, (n) => ({
-                        halfRatio: Math.round((n / 100) * 100) / 100,
-                        noHalf: false,
-                      }))
-                    }
-                    onBlur={() =>
-                      blurField("half", 50, 5, 90, 0, (n) => ({
-                        halfRatio: Math.round((n / 100) * 100) / 100,
-                        noHalf: false,
-                      }))
-                    }
-                  />
-                )}
-
-                {/* Stage 3: Darvas Box / Trailing */}
-                {styleKey !== "lock" && (
-                  <SimpleNumberRow
-                    badge="3단계 · 추세"
-                    label="추세 따라가는 간격"
-                    controls={
-                      <div className="inline-flex rounded-md border border-slate-700/80 bg-[#070a12] p-0.5 text-[10.5px]">
-                        <button
-                          type="button"
-                          onClick={() => onUpdateCfg({ trailMode: "step" })}
-                          className={`px-2 h-5 rounded font-semibold cursor-pointer ${
-                            cfg.trailMode === "step"
-                              ? "bg-sky-500/25 text-sky-200"
-                              : "text-slate-400 hover:text-slate-200"
-                          }`}
-                        >
-                          다바스 박스(계단)
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onUpdateCfg({ trailMode: "gap" })}
-                          className={`px-2 h-5 rounded font-semibold cursor-pointer ${
-                            cfg.trailMode !== "step"
-                              ? "bg-sky-500/25 text-sky-200"
-                              : "text-slate-400 hover:text-slate-200"
-                          }`}
-                        >
-                          부드럽게
-                        </button>
-                      </div>
-                    }
-                    hint={
-                      cfg.trailMode === "step"
-                        ? `${gapRoe.toFixed(1)}% 단위 새 박스를 돌파할 때마다 손절선(박스 하단)을 한 칸씩 올려 추세를 끝까지 먹습니다.`
-                        : `고점 대비 수익률이 ${gapRoe.toFixed(1)}% (가격 ${(gapRoe / safeLev).toFixed(2)}%)만큼 밀리면 자동 익절합니다.`
-                    }
-                    value={draft.gapPct}
-                    unit="%"
-                    min={1}
-                    max={100}
-                    step={1}
-                    onChange={(raw) =>
-                      setField("gapPct", raw, 1, 100, 1, (n) => ({
-                        trailUnit: "roe",
-                        trailGapPct: n,
-                      }))
-                    }
-                    onBlur={() =>
-                      blurField("gapPct", 10, 1, 100, 1, (n) => ({
-                        trailUnit: "roe",
-                        trailGapPct: n,
-                      }))
-                    }
-                  />
-                )}
-              </div>
-
-              {/* Collapsible Advanced Options */}
-              <div className="rounded-xl border border-slate-800/80 bg-[#080c14]">
-                <button
-                  type="button"
-                  onClick={() => setShowAdvanced((v) => !v)}
-                  className="w-full flex items-center justify-between px-4 py-2.5 text-[12px] font-semibold text-slate-300 hover:text-white cursor-pointer"
-                >
-                  <span>세부 규칙 더보기 (첫 수익봉 기준 · 시간 제한)</span>
-                  {showAdvanced ? (
-                    <ChevronUp className="w-4 h-4 text-slate-400" />
-                  ) : (
-                    <ChevronDown className="w-4 h-4 text-slate-400" />
-                  )}
-                </button>
-
-                {showAdvanced && (
-                  <div className="px-4 pb-3 pt-1 border-t border-slate-800/80 space-y-3 text-[12px]">
-                    {styleKey !== "lock" && (
-                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
-                        <span className="text-slate-300">2단계 발동 기준</span>
-                        <div className="inline-flex rounded-md border border-slate-700/80 bg-[#070a12] p-0.5 text-[11px]">
-                          <button
-                            type="button"
-                            onClick={() => onUpdateCfg({ tpMode: "pct" })}
-                            className={`px-2.5 h-6 rounded font-medium cursor-pointer ${
-                              cfg.tpMode !== "close"
-                                ? "bg-sky-500/25 text-sky-200"
-                                : "text-slate-400 hover:text-slate-200"
-                            }`}
-                          >
-                            목표 % 도달
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onUpdateCfg({ tpMode: "close" })}
-                            className={`px-2.5 h-6 rounded font-medium cursor-pointer ${
-                              cfg.tpMode === "close"
-                                ? "bg-sky-500/25 text-sky-200"
-                                : "text-slate-400 hover:text-slate-200"
-                            }`}
-                          >
-                            첫 수익봉 마감
-                          </button>
-                        </div>
-                      </div>
-                    )}
-
-                    <SimpleNumberRow
-                      label="시간 제한 (N봉 경과 시)"
-                      hint="지정 봉 수가 지나도 2단계 목표에 못 닿으면 종가 기준으로 실행합니다. (0 = 사용 안 함)"
-                      value={draft.timeHalf}
+                    <span className="font-bold text-sky-300">되거나</span>
+                    <InlineNum
+                      value={draft.earlyLockDelay}
                       unit="봉"
-                      min={0}
-                      max={160}
+                      label="SL 올릴 경과 봉 조건"
+                      min={1}
+                      max={50}
                       step={1}
                       onChange={(raw) =>
-                        setField("timeHalf", raw, 0, 160, 0, (n) => ({
-                          timeHalfBars: Math.round(n),
+                        setField("earlyLockDelay", raw, 1, 50, 0, (n) => ({
+                          earlyLockDelayBars: Math.round(n),
                         }))
                       }
                       onBlur={() =>
-                        blurField("timeHalf", 0, 0, 160, 0, (n) => ({
-                          timeHalfBars: Math.round(n),
+                        blurField("earlyLockDelay", 10, 1, 50, 0, (n) => ({
+                          earlyLockDelayBars: Math.round(n),
+                        }))
+                      }
+                    />
+                    <span>지나면 손절선을</span>
+                    <InlineNum
+                      value={draft.lockPct}
+                      unit="%"
+                      label="올릴 손절선 위치"
+                      min={-50}
+                      max={50}
+                      step={0.5}
+                      onChange={(raw) =>
+                        setField("lockPct", raw, -50, 50, 1, (n) => ({
+                          lockMode: "roe",
+                          lockPct: n,
+                          ...(isLockOnly && n >= 0.5
+                            ? { tpMode: "pct", tpRoePct: Math.max(n, earlyTrigRoe) }
+                            : {}),
+                        }))
+                      }
+                      onBlur={() =>
+                        blurField("lockPct", 1, -50, 50, 1, (n) => ({
+                          lockMode: "roe",
+                          lockPct: n,
+                          ...(isLockOnly && n >= 0.5
+                            ? { tpMode: "pct", tpRoePct: Math.max(n, earlyTrigRoe) }
+                            : {}),
+                        }))
+                      }
+                    />
+                    <span>로 올립니다.</span>
+                  </div>
+                  <p className="mt-1.5 pl-7 text-[11px] text-slate-400">
+                    ※ {delayBars}봉이 지나도 아직 손실 중이면 안 올리고, 종가가 {lockLabel} 이상일 때만 올립니다.
+                    <span className="font-mono-num ml-1.5">
+                      (+{earlyTrigRoe}% = 가격 약 +{earlyTrig1x.toFixed(2)}%)
+                    </span>
+                  </p>
+                </>
+              ) : (
+                <p className="pl-7 text-[12px] text-slate-400">
+                  꺼져 있습니다. 아래 3단계 목표에 닿기 전까지는 처음 손절(-{slRoe}%)을 유지합니다.
+                </p>
+              )}
+            </div>
+
+            {/* Step 3: How to take profit */}
+            <div className="rounded-xl border border-slate-800 bg-[#080d17] px-4 py-3.5">
+              <div className="flex items-center gap-2 mb-2.5">
+                <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-[11px] font-extrabold text-emerald-300">
+                  3
+                </span>
+                <span className="text-[13.5px] font-bold text-white">그 다음 수익 챙기기</span>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2 pl-7 mb-3">
+                {[
+                  { id: "lock" as const, title: "SL만 올리고 끝까지", sub: "가장 단순" },
+                  { id: "partial" as const, title: "절반 익절 + 따라가기", sub: "안정적" },
+                  { id: "trail" as const, title: "전량 따라가기", sub: "큰 추세" },
+                ].map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => handleStyleSwitch(m.id)}
+                    className={`rounded-lg border px-2.5 py-2 text-center transition-colors cursor-pointer ${
+                      styleKey === m.id
+                        ? "border-emerald-400/75 bg-emerald-500/15 text-white"
+                        : "border-slate-800 bg-[#0f1624] text-slate-300 hover:border-slate-600"
+                    }`}
+                  >
+                    <div className="text-[12px] font-bold leading-tight">{m.title}</div>
+                    <div className="mt-0.5 text-[10px] text-slate-400">{m.sub}</div>
+                  </button>
+                ))}
+              </div>
+
+              {styleKey === "lock" ? (
+                <p className="pl-7 text-[12px] text-slate-400">
+                  반익절이나 고점 추적 없이, 2단계에서 올린 손절선({lockLabel})에 닿을 때까지 그냥 들고 갑니다.
+                </p>
+              ) : (
+                <div className="space-y-2.5 pl-7 text-[13px] text-slate-200">
+                  {cfg.tpMode === "close" ? (
+                    <div className="flex items-center justify-between gap-2 text-[12px] text-slate-300">
+                      <span>첫 수익 마감 봉에서 바로 시작합니다.</span>
+                      <button
+                        type="button"
+                        onClick={() => onUpdateCfg({ tpMode: "pct" })}
+                        className="text-sky-300 underline cursor-pointer shrink-0"
+                      >
+                        %로 바꾸기
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span>수익</span>
+                      <span className="text-emerald-300 font-bold">+</span>
+                      <InlineNum
+                        value={draft.tpPct}
+                        unit="%"
+                        label="익절 또는 추적 시작 수익"
+                        min={0.5}
+                        max={100}
+                        step={0.5}
+                        onChange={(raw) =>
+                          setField("tpPct", raw, 0.5, 100, 1, (n) => ({
+                            tpMode: "pct",
+                            tpRoePct: n,
+                          }))
+                        }
+                        onBlur={() =>
+                          blurField("tpPct", 10, 0.5, 100, 1, (n) => ({
+                            tpMode: "pct",
+                            tpRoePct: n,
+                          }))
+                        }
+                      />
+                      <span>
+                        가 되면{" "}
+                        {styleKey === "partial" ? `${halfPct}% 먼저 익절하고 따라갑니다.` : "따라가기를 시작합니다."}
+                      </span>
+                      <span className="text-[11px] text-slate-400 font-mono-num">
+                        (가격 +{tp1x.toFixed(2)}%)
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span>따라가는 방식:</span>
+                    <div className="inline-flex rounded-md border border-slate-700/80 bg-[#070a12] p-0.5 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => onUpdateCfg({ trailMode: "step" })}
+                        className={`px-2.5 h-6 rounded font-semibold cursor-pointer ${
+                          cfg.trailMode === "step"
+                            ? "bg-sky-500/25 text-sky-200"
+                            : "text-slate-400 hover:text-slate-200"
+                        }`}
+                      >
+                        칸 단위(박스)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onUpdateCfg({ trailMode: "gap" })}
+                        className={`px-2.5 h-6 rounded font-semibold cursor-pointer ${
+                          cfg.trailMode !== "step"
+                            ? "bg-sky-500/25 text-sky-200"
+                            : "text-slate-400 hover:text-slate-200"
+                        }`}
+                      >
+                        고점 대비 밀림
+                      </button>
+                    </div>
+                    <InlineNum
+                      value={draft.gapPct}
+                      unit="%"
+                      label="따라가는 간격"
+                      min={1}
+                      max={100}
+                      step={1}
+                      onChange={(raw) =>
+                        setField("gapPct", raw, 1, 100, 1, (n) => ({
+                          trailUnit: "roe",
+                          trailGapPct: n,
+                        }))
+                      }
+                      onBlur={() =>
+                        blurField("gapPct", 10, 1, 100, 1, (n) => ({
+                          trailUnit: "roe",
+                          trailGapPct: n,
+                        }))
+                      }
+                    />
+                    <span className="text-[11px] text-slate-400 font-mono-num">
+                      (가격 {gap1x.toFixed(2)}%)
+                    </span>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Collapsible Extra Options & Saved Combos */}
+          <div className="rounded-xl border border-slate-800/80 bg-[#080c14]">
+            <button
+              type="button"
+              onClick={() => setShowMore((v) => !v)}
+              className="w-full flex items-center justify-between px-4 py-2.5 text-[12px] font-semibold text-slate-300 hover:text-white cursor-pointer"
+            >
+              <span>더 자세한 설정 (반익절 비중 · 시간 제한 · 내 설정 저장)</span>
+              {showMore ? (
+                <ChevronUp className="w-4 h-4 text-slate-400" />
+              ) : (
+                <ChevronDown className="w-4 h-4 text-slate-400" />
+              )}
+            </button>
+
+            {showMore && (
+              <div className="px-4 pb-4 pt-2 border-t border-slate-800/80 space-y-3.5 text-[12px] text-slate-300">
+                {styleKey === "partial" && (
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span>먼저 익절할 비중 (기본 50%)</span>
+                    <InlineNum
+                      value={draft.half}
+                      unit="%"
+                      label="반익절 비중"
+                      min={5}
+                      max={90}
+                      step={5}
+                      onChange={(raw) =>
+                        setField("half", raw, 5, 90, 0, (n) => ({
+                          halfRatio: Math.round((n / 100) * 100) / 100,
+                          noHalf: false,
+                        }))
+                      }
+                      onBlur={() =>
+                        blurField("half", 50, 5, 90, 0, (n) => ({
+                          halfRatio: Math.round((n / 100) * 100) / 100,
+                          noHalf: false,
                         }))
                       }
                     />
                   </div>
                 )}
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span>시간 제한 (0 = 사용 안 함)</span>
+                  <InlineNum
+                    value={draft.timeHalf}
+                    unit="봉"
+                    label="시간 제한"
+                    min={0}
+                    max={160}
+                    step={1}
+                    onChange={(raw) =>
+                      setField("timeHalf", raw, 0, 160, 0, (n) => ({
+                        timeHalfBars: Math.round(n),
+                      }))
+                    }
+                    onBlur={() =>
+                      blurField("timeHalf", 0, 0, 160, 0, (n) => ({
+                        timeHalfBars: Math.round(n),
+                      }))
+                    }
+                  />
+                </div>
+
+                {styleKey !== "lock" && (
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span>3단계 시작 방식</span>
+                    <div className="inline-flex rounded-md border border-slate-700/80 bg-[#070a12] p-0.5 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => onUpdateCfg({ tpMode: "pct" })}
+                        className={`px-2.5 h-6 rounded font-medium cursor-pointer ${
+                          cfg.tpMode !== "close"
+                            ? "bg-sky-500/25 text-sky-200"
+                            : "text-slate-400 hover:text-slate-200"
+                        }`}
+                      >
+                        목표 % 도달
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onUpdateCfg({ tpMode: "close" })}
+                        className={`px-2.5 h-6 rounded font-medium cursor-pointer ${
+                          cfg.tpMode === "close"
+                            ? "bg-sky-500/25 text-sky-200"
+                            : "text-slate-400 hover:text-slate-200"
+                        }`}
+                      >
+                        첫 수익봉 마감
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="pt-2.5 border-t border-slate-800/80 space-y-2">
+                  <div className="flex items-center justify-between text-[11.5px] font-semibold text-slate-300">
+                    <span>내 설정 저장하기</span>
+                    <span className="font-mono-num text-slate-500">{customPresets.length} / 6</span>
+                  </div>
+                  {customPresets.length > 0 && (
+                    <div className="space-y-1.5">
+                      {customPresets.map((pr) => {
+                        const isActive = sameCfg(cfg, pr.cfg);
+                        return (
+                          <div
+                            key={pr.id}
+                            className={`flex items-center gap-2 rounded-lg border px-2.5 py-1.5 ${
+                              isActive
+                                ? "border-emerald-400/70 bg-emerald-500/12"
+                                : "border-slate-800 bg-[#0f1624]"
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => onApplyPreset(pr)}
+                              className="flex-1 min-w-0 text-left cursor-pointer"
+                            >
+                              <div className="text-[12px] font-semibold text-white truncate">
+                                {pr.label}
+                              </div>
+                              <div className="font-mono-num text-[10px] text-slate-400 truncate">
+                                {formatShort(pr.cfg)}
+                              </div>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onDeleteCustom(pr.id)}
+                              aria-label={`${pr.label} 삭제`}
+                              className="shrink-0 w-6 h-6 rounded text-[14px] text-slate-400 hover:text-rose-300 hover:bg-rose-500/15 cursor-pointer"
+                            >
+                              ×
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                  <form onSubmit={handleSave} className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      maxLength={12}
+                      value={customName}
+                      onChange={(e) => setCustomName(e.target.value)}
+                      placeholder="이름 (예: 내 기본 설정)"
+                      className="flex-1 min-w-0 h-8 rounded-lg border border-slate-700 bg-[#070b12] px-2.5 text-[12px] text-white placeholder:text-slate-500 outline-none focus:border-sky-400"
+                    />
+                    <button
+                      type="submit"
+                      className="shrink-0 h-8 px-3 rounded-lg border border-sky-400/50 bg-sky-500/20 hover:bg-sky-500/30 text-[12px] font-semibold text-sky-100 cursor-pointer"
+                    >
+                      저장
+                    </button>
+                  </form>
+                </div>
               </div>
-            </section>
+            )}
           </div>
         </div>
 
-        {/* Footer summary */}
-        <div className="shrink-0 flex flex-wrap items-center justify-between gap-4 px-6 py-3.5 border-t border-slate-800 bg-[#080c14]">
+        {/* Footer: Simple 1-line summary */}
+        <div className="shrink-0 flex flex-wrap items-center justify-between gap-3 px-6 py-3.5 border-t border-slate-800 bg-[#080c14]">
           <div className="min-w-0 flex-1 space-y-1">
             <p className="text-[12.5px] leading-relaxed text-slate-200">
-              <strong className="font-semibold text-white">{safeLev}배 요약:</strong>{" "}
-              손절 <span className="font-mono-num text-rose-300">-{slRoe}%</span>
+              <strong className="text-white">요약:</strong>{" "}
+              <span className="text-rose-300 font-semibold">-{slRoe}% 손절</span>
               {" → "}
-              {isLockOnly ? (
+              {earlyLockOn ? (
                 <>
-                  진입 {delayBars}봉 이후 수익 <span className="font-mono-num text-emerald-300">+{earlyTrigRoe.toFixed(1)}%</span> 이상이면 SL을{" "}
-                  <strong className="text-sky-300">{lockText}</strong>으로 올리고 끝까지 봅니다.
+                  <span className="text-emerald-300 font-semibold">+{earlyTrigRoe}%</span> 벌거나{" "}
+                  <span className="text-sky-300 font-semibold">{delayBars}봉</span> 지나면 손절선을{" "}
+                  <strong className="text-sky-200">{lockLabel}</strong>로 올림
+                  {" → "}
                 </>
+              ) : null}
+              {styleKey === "lock" ? (
+                "그대로 끝까지 보유"
+              ) : cfg.tpMode === "close" ? (
+                `첫 수익봉부터 ${gapRoe}% ${cfg.trailMode === "step" ? "칸 단위로" : "고점 대비"} 추적`
               ) : (
                 <>
-                  {earlyLockOn ? (
-                    <>
-                      진입 {delayBars}봉 이후 <span className="font-mono-num text-emerald-300">+{earlyTrigRoe.toFixed(1)}%</span> 도달 시 SL{" "}
-                      <strong className="text-sky-300">{lockText}</strong> 상향 →{" "}
-                    </>
-                  ) : null}
-                  {cfg.tpMode === "close"
-                    ? "첫 수익봉에서 "
-                    : (
-                      <>
-                        <span className="font-mono-num text-emerald-300">+{tpRoe.toFixed(1)}%</span> 도달 시{" "}
-                      </>
-                    )}
-                  {halfPct === 0 ? "전량 " : `${halfPct}% 반익절 후 나머지 `}
-                  {gapRoe.toFixed(1)}% {cfg.trailMode === "step" ? "다바스 박스(계단)" : "고점 추적"}로 추세를 먹습니다.
+                  <span className="text-emerald-300 font-semibold">+{tpRoe}%</span>에서{" "}
+                  {halfPct === 0 ? "전량 " : `${halfPct}% 익절 후 `}
+                  {gapRoe}% {cfg.trailMode === "step" ? "칸 단위로" : "고점 대비"} 추적
                 </>
               )}
             </p>
             {feeWarn && (
-              <p className="text-[11.5px] text-amber-300">
-                참고: 현재 왕복 수수료({feeRoe.toFixed(1)}%)가 손절 폭({slRoe}%)에 가까워 실제 손실이 더 클 수 있습니다.
+              <p className="text-[11px] text-amber-300">
+                현재 왕복 수수료({feeRoe.toFixed(1)}%)가 손절 폭(-{slRoe}%)과 가까워 실제 손실이 조금 더 클 수 있어요.
               </p>
             )}
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="shrink-0 h-9.5 px-6 rounded-lg bg-emerald-500/20 border border-emerald-400/60 hover:bg-emerald-500/30 text-[13px] font-bold text-emerald-100 whitespace-nowrap cursor-pointer"
+            className="shrink-0 h-9 px-6 rounded-lg bg-emerald-500/20 border border-emerald-400/60 hover:bg-emerald-500/30 text-[13px] font-bold text-emerald-100 whitespace-nowrap cursor-pointer"
           >
             완료
           </button>

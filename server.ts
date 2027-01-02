@@ -256,11 +256,10 @@ async function startServer() {
         res.status(404).send('Not Found');
         return;
       }
-      const dateTag = new Date().toISOString().slice(0, 10);
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
       res.setHeader(
         'Content-Disposition',
-        `attachment; filename="trading-review-standalone-${dateTag}.html"`,
+        'attachment; filename="trading-review-standalone.html"',
       );
       res.setHeader('Cache-Control', 'no-store');
       res.sendFile(htmlPath);

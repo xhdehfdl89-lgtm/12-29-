@@ -3,6 +3,19 @@ export const BANKROLL_SET_SIZE = 10;
 export const BANKROLL_STORAGE_KEY = 'trading_cum_bankroll_v1';
 export const BANKROLL_SYNC_EVENT = 'trading-cum-bankroll-change';
 
+export type BankrollModeKey = 'game' | 'review' | 'failReview';
+
+export function normalizeBankrollMode(mode?: string | null): BankrollModeKey {
+  if (mode === 'review') return 'review';
+  if (mode === 'failReview') return 'failReview';
+  return 'game';
+}
+
+export function getBankrollStorageKey(mode?: string | null): string {
+  const m = normalizeBankrollMode(mode);
+  return `${BANKROLL_STORAGE_KEY}_${m}`;
+}
+
 export interface BankrollState {
   bal: number;
   peak: number;
@@ -103,36 +116,79 @@ function normalizeBankroll(raw: unknown): BankrollState {
   };
 }
 
-let cachedBankroll: BankrollState | null = null;
+const cachedBankrolls: Partial<Record<BankrollModeKey, BankrollState>> = {};
 
-export function loadCumBankroll(): BankrollState {
+function seedBankrollFromHistory(mode: BankrollModeKey): BankrollState {
+  if (mode === 'failReview') return createInitialBankroll();
+  const list = cachedTradeSources.filter((t) => t.mode === mode);
+  if (!list.length) return createInitialBankroll();
+  let bal = INITIAL_BANKROLL;
+  let peak = INITIAL_BANKROLL;
+  let wins = 0;
+  let losses = 0;
+  let lastPct: number | null = null;
+  let lastDelta: number | null = null;
+  for (const t of list) {
+    const effPct = Math.max(-100, Number.isFinite(t.pct) ? t.pct : t.liquidated ? -100 : 0);
+    const nextBal = Math.max(0, Math.round(bal * (1 + effPct / 100)));
+    lastDelta = nextBal - bal;
+    lastPct = effPct;
+    bal = nextBal;
+    if (bal > peak) peak = bal;
+    if (!t.liquidated && effPct >= 0) wins++;
+    else losses++;
+  }
+  return {
+    bal,
+    peak,
+    trades: list.length,
+    wins,
+    losses,
+    lastPct,
+    lastDelta,
+    lastMode: mode,
+    updatedAt: Date.now(),
+    resetAt: null,
+  };
+}
+
+export function loadCumBankroll(mode?: string | null): BankrollState {
+  const m = normalizeBankrollMode(mode);
   if (typeof window === 'undefined') return createInitialBankroll();
+  const key = getBankrollStorageKey(m);
   try {
-    const raw = window.localStorage.getItem(BANKROLL_STORAGE_KEY);
+    const raw = window.localStorage.getItem(key);
     if (!raw) {
-      const fresh = createInitialBankroll();
-      cachedBankroll = fresh;
-      return fresh;
+      // Seed once from this mode's own historical trades so game/candle start separated accurately
+      const seeded = seedBankrollFromHistory(m);
+      cachedBankrolls[m] = seeded;
+      return seeded;
     }
     const parsed = normalizeBankroll(JSON.parse(raw));
-    cachedBankroll = parsed;
+    cachedBankrolls[m] = parsed;
     return parsed;
   } catch {
-    return cachedBankroll ?? createInitialBankroll();
+    return cachedBankrolls[m] ?? createInitialBankroll();
   }
 }
 
-export function saveCumBankroll(next: BankrollState): BankrollState {
-  const clean = normalizeBankroll(next);
-  cachedBankroll = clean;
+export function saveCumBankroll(
+  next: BankrollState,
+  mode?: string | null,
+): BankrollState {
+  const m = normalizeBankrollMode(mode ?? next.lastMode);
+  const clean = normalizeBankroll({...next, lastMode: m});
+  cachedBankrolls[m] = clean;
   if (typeof window !== 'undefined') {
     try {
-      window.localStorage.setItem(BANKROLL_STORAGE_KEY, JSON.stringify(clean));
+      window.localStorage.setItem(getBankrollStorageKey(m), JSON.stringify(clean));
     } catch {
       // ignore storage quota errors
     }
     try {
-      window.dispatchEvent(new CustomEvent(BANKROLL_SYNC_EVENT, {detail: clean}));
+      window.dispatchEvent(
+        new CustomEvent(BANKROLL_SYNC_EVENT, {detail: {mode: m, state: clean}}),
+      );
     } catch {
       // ignore
     }
@@ -144,7 +200,8 @@ export function applyTradeToCumBankroll(
   pct: number,
   opts?: {liquidated?: boolean; mode?: string},
 ): BankrollState {
-  const cur = loadCumBankroll();
+  const m = normalizeBankrollMode(opts?.mode);
+  const cur = loadCumBankroll(m);
   const rawPct = Number.isFinite(Number(pct))
     ? Number(pct)
     : opts?.liquidated
@@ -154,22 +211,25 @@ export function applyTradeToCumBankroll(
   const nextBal = Math.max(0, Math.round(cur.bal * (1 + effPct / 100)));
   const delta = nextBal - cur.bal;
   const isWin = !opts?.liquidated && effPct >= 0;
-  return saveCumBankroll({
-    bal: nextBal,
-    peak: Math.max(cur.peak, nextBal),
-    trades: cur.trades + 1,
-    wins: cur.wins + (isWin ? 1 : 0),
-    losses: cur.losses + (isWin ? 0 : 1),
-    lastPct: effPct,
-    lastDelta: delta,
-    lastMode: opts?.mode ?? cur.lastMode,
-    updatedAt: Date.now(),
-    resetAt: cur.resetAt,
-  });
+  return saveCumBankroll(
+    {
+      bal: nextBal,
+      peak: Math.max(cur.peak, nextBal),
+      trades: cur.trades + 1,
+      wins: cur.wins + (isWin ? 1 : 0),
+      losses: cur.losses + (isWin ? 0 : 1),
+      lastPct: effPct,
+      lastDelta: delta,
+      lastMode: m,
+      updatedAt: Date.now(),
+      resetAt: cur.resetAt,
+    },
+    m,
+  );
 }
 
-export function resetCumBankroll(): BankrollState {
-  const prev = loadCumBankroll();
+export function resetCumBankroll(mode?: string | null): BankrollState {
+  const m = normalizeBankrollMode(mode);
   const fresh: BankrollState = {
     bal: INITIAL_BANKROLL,
     peak: INITIAL_BANKROLL,
@@ -178,11 +238,11 @@ export function resetCumBankroll(): BankrollState {
     losses: 0,
     lastPct: null,
     lastDelta: null,
-    lastMode: prev.lastMode,
+    lastMode: m,
     updatedAt: Date.now(),
     resetAt: Date.now(),
   };
-  return saveCumBankroll(fresh);
+  return saveCumBankroll(fresh, m);
 }
 
 export function computeSetStakeCurve(
@@ -276,7 +336,7 @@ export function fmtPctSigned(val: number, digits = 1): string {
 // ============================================================================
 
 export type CumBankrollFilterMode = 'manual' | 'date' | 'recent';
-export type CumBankrollScope = 'all' | 'game' | 'review' | 'candle';
+export type CumBankrollScope = 'all' | 'game' | 'review';
 
 export const BANKROLL_FILTER_KEY = 'trading_cum_bankroll_filter_v1';
 export const BANKROLL_FILTER_EVENT = 'trading-cum-bankroll-filter-change';
@@ -295,9 +355,10 @@ export interface CumBankrollFilter {
 export interface CumHistoryTrade {
   id?: string;
   ts: number;
+  chartMs: number;
   pct: number;
   liquidated: boolean;
-  mode: 'game' | 'review' | 'candle';
+  mode: 'game' | 'review';
 }
 
 export interface CumTradeSources {
@@ -335,12 +396,35 @@ export interface CumBankrollSummary {
   deltaWon: number;
   deltaPct: number;
   avgPct: number;
+  totalChartMs: number;
   points: number[];
   earliestTs: number | null;
   latestTs: number | null;
   totalAvailable: number;
   shortLabel: string;
   comparison: CumWindowComparison | null;
+}
+
+/**
+ * Formats chart candle duration (ms) identically to A0 in restoredCore.js:
+ * 분 → 시간 분 → 일 시간 → 개월 일 → 년 개월
+ */
+export function formatChartPeriodLabel(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return '-';
+  const totalMin = Math.max(1, Math.round(ms / 60_000));
+  if (totalMin < 60) return `${totalMin}분`;
+  const totalHours = Math.floor(totalMin / 60);
+  const remMin = totalMin % 60;
+  if (totalHours < 24) return `${totalHours}시간${remMin ? ` ${remMin}분` : ''}`;
+  const totalDays = Math.floor(totalHours / 24);
+  const remHours = totalHours % 24;
+  if (totalDays < 30) return `${totalDays}일${remHours ? ` ${remHours}시간` : ''}`;
+  const totalMonths = Math.floor(totalDays / 30);
+  const remDays = totalDays % 30;
+  if (totalMonths < 12) return `${totalMonths}개월${remDays ? ` ${remDays}일` : ''}`;
+  const years = Math.floor(totalMonths / 12);
+  const remMonths = totalMonths % 12;
+  return `${years}년${remMonths ? ` ${remMonths}개월` : ''}`;
 }
 
 export function toLocalDateKey(ts: number): string {
@@ -396,7 +480,7 @@ function normalizeFilter(raw: unknown): CumBankrollFilter {
       ? Math.min(10000, recentRaw)
       : def.recentCount;
   const scope: CumBankrollScope =
-    r.scope === 'all' || r.scope === 'game' || r.scope === 'review' || r.scope === 'candle'
+    r.scope === 'all' || r.scope === 'game' || r.scope === 'review'
       ? r.scope
       : 'all';
   return {mode, startDate, recentCount, scope};
@@ -453,19 +537,58 @@ function pickTs(rec: Record<string, unknown>, fallbackTs = 0): number {
   return fallbackTs > 0 ? fallbackTs : 0;
 }
 
+function tfToMs(tfRaw: unknown): number {
+  const tf = String(tfRaw || '').trim().toLowerCase();
+  if (tf === '1m') return 60_000;
+  if (tf === '3m') return 180_000;
+  if (tf === '5m') return 300_000;
+  if (tf === '15m') return 900_000;
+  if (tf === '30m') return 1_800_000;
+  if (tf === '1h') return 3_600_000;
+  if (tf === '2h') return 7_200_000;
+  if (tf === '4h') return 14_400_000;
+  if (tf === '6h') return 21_600_000;
+  if (tf === '12h') return 43_200_000;
+  if (tf === '1d') return 86_400_000;
+  if (tf === '1w') return 604_800_000;
+  return 0;
+}
+
+function pickChartMs(r: Record<string, unknown>, mode: 'game' | 'review'): number {
+  const cm = Number(r.chartMs);
+  if (Number.isFinite(cm) && cm > 0) return cm;
+  const dm = Number(r.durMs);
+  if (Number.isFinite(dm) && dm > 0) return dm;
+  const ot = Number(r.openTime) || 0;
+  const ct = Number(r.closeTime) || 0;
+  if (ot > 0 && ct > ot) return ct - ot;
+  const bars = Number(r.barsHeld ?? r.bars) || 0;
+  if (bars > 0) {
+    const unit = tfToMs(r.tf) || 0;
+    if (unit > 0) return bars * unit;
+  }
+  void mode;
+  return 0;
+}
+
 function normalizeHistoryItem(
   raw: unknown,
-  mode: 'game' | 'review' | 'candle',
+  mode: 'game' | 'review',
   fallbackTs = 0,
 ): CumHistoryTrade | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as Record<string, unknown>;
   const pctRaw = Number(r.pct);
-  const liquidated = Boolean(r.liquidated) || (Number.isFinite(pctRaw) && pctRaw <= -99.9);
+  const reasonStr = typeof r.reason === 'string' ? r.reason.trim() : '';
+  const isLiqReason =
+    reasonStr === '청산' || reasonStr.includes('강제청산') || reasonStr.includes('청산(');
+  const liquidated =
+    Boolean(r.liquidated) || isLiqReason || (Number.isFinite(pctRaw) && pctRaw <= -99.9);
   const pct = Number.isFinite(pctRaw) ? Math.max(-100, pctRaw) : liquidated ? -100 : 0;
   const ts = pickTs(r, fallbackTs);
+  const chartMs = pickChartMs(r, mode);
   const id = typeof r.id === 'string' && r.id ? `${mode}:${r.id}` : undefined;
-  return {id, ts, pct, liquidated, mode};
+  return {id, ts, chartMs, pct, liquidated, mode};
 }
 
 export function setCumTradeSources(src: CumTradeSources): void {
@@ -496,9 +619,6 @@ export function setCumTradeSources(src: CumTradeSources): void {
   }
   if (Array.isArray(src.reviews)) {
     for (const rv of src.reviews) pushUnique(normalizeHistoryItem(rv, 'review'));
-  }
-  if (Array.isArray(src.candleTrades)) {
-    for (const ct of src.candleTrades) pushUnique(normalizeHistoryItem(ct, 'candle'));
   }
 
   // Chronological ascending order (records with missing ts stay in original relative order at start)
@@ -629,11 +749,13 @@ export function computeFilteredCumBankroll(
   let wins = 0;
   let losses = 0;
   let sumPct = 0;
+  let totalChartMs = 0;
   const rawPoints: number[] = [startBal];
 
   for (const t of selected) {
     const effPct = Math.max(-100, Number.isFinite(t.pct) ? t.pct : t.liquidated ? -100 : 0);
     sumPct += effPct;
+    if (Number.isFinite(t.chartMs) && t.chartMs > 0) totalChartMs += t.chartMs;
     if (!t.liquidated && effPct >= 0) wins++;
     else losses++;
     cur = Math.max(0, Math.round(cur * (1 + effPct / 100)));
@@ -678,6 +800,7 @@ export function computeFilteredCumBankroll(
     deltaWon: cur - startBal,
     deltaPct: (cur / startBal - 1) * 100,
     avgPct: trades > 0 ? sumPct / trades : 0,
+    totalChartMs,
     points: sampleEquityPoints(rawPoints, 64),
     earliestTs,
     latestTs,

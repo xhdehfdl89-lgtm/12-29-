@@ -24,12 +24,10 @@ export interface ShortcutBinding {
 export type ShortcutActionId =
   | "toggleWings"
   | "openShortcuts"
-  | "openPaste"
   | "holdTfStats"
   | "holdProcedure"
   | "latest1m"
   | "startGame"
-  | "startCandleGame"
   | "startReview"
   | "startFailReview"
   | "closeCancelAndUndo"
@@ -88,16 +86,10 @@ export const SHORTCUT_DEFS: ShortcutActionDef[] = [
     defaultBinding: { code: "Slash", key: "?", shift: true },
   },
   {
-    id: "openPaste",
-    category: "화면 · 패널",
-    label: "거래 내역 붙여넣기 입력창 열기",
-    defaultBinding: { code: "Enter", key: "Enter" },
-  },
-  {
     id: "holdTfStats",
     category: "화면 · 패널",
     label: "전체 게임 매매 현황 보기 (길게 누름)",
-    hint: "봉판단 + 랜덤 통합 · 떼면 닫힘",
+    hint: "랜덤게임 현황 · 떼면 닫힘",
     defaultBinding: { code: "Backquote", key: "`" },
     hold: true,
   },
@@ -124,13 +116,6 @@ export const SHORTCUT_DEFS: ShortcutActionDef[] = [
     label: "랜덤 게임 시작",
     hint: "결과창이 떠 있을 때도 새 판 시작",
     defaultBinding: { code: "KeyQ", key: "q" },
-  },
-  {
-    id: "startCandleGame",
-    category: "게임 · 매매",
-    label: "봉판단 게임 시작",
-    hint: "선택 종목 · 시간봉 고정",
-    defaultBinding: { code: "KeyW", key: "w" },
   },
   {
     id: "startReview",
@@ -197,7 +182,7 @@ export const SHORTCUT_DEFS: ShortcutActionDef[] = [
   {
     id: "nudgeLimitLong",
     category: "게임 · 매매",
-    label: "지정가 롱 배치 / ↑ 조절 (봉판단 롱)",
+    label: "지정가 롱 배치 / ↑ 조절",
     hint: "Shift=SL · Alt=초정밀",
     defaultBinding: { code: "ArrowUp", key: "ArrowUp" },
     allowShift: true,
@@ -206,7 +191,7 @@ export const SHORTCUT_DEFS: ShortcutActionDef[] = [
   {
     id: "nudgeLimitShort",
     category: "게임 · 매매",
-    label: "지정가 숏 배치 / ↓ 조절 (봉판단 숏)",
+    label: "지정가 숏 배치 / ↓ 조절",
     hint: "Shift=SL · Alt=초정밀",
     defaultBinding: { code: "ArrowDown", key: "ArrowDown" },
     allowShift: true,
@@ -744,15 +729,10 @@ export function resolveShortcutCommand(
         return { type: "move-trade", delta: -1 };
       case "nextTradeList":
         return { type: "move-trade", delta: 1 };
-      case "openPaste":
-        if (e.isComposing) return { type: "none" };
-        return { type: "open-paste" };
       case "holdProcedure":
         return { type: "toggle-procedure-modal" };
       case "startGame":
         return { type: "start-game" };
-      case "startCandleGame":
-        return { type: "start-candle-game" };
       case "closeCancelAndUndo":
         return { type: "close-cancel-and-undo-drawing" };
       case "cycleProcedure":

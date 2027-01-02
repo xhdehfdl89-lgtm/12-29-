@@ -1,10 +1,19 @@
 import {useEffect, useMemo, useState} from 'react';
 import {
+  Bell,
+  BellOff,
   Check,
   Copy,
   Download,
   Eye,
+  FileDown,
+  Keyboard,
+  LocateFixed,
   MessageSquarePlus,
+  SlidersHorizontal,
+  Sparkles,
+  TrendingUp,
+  Trophy,
   X,
 } from 'lucide-react';
 import {
@@ -25,8 +34,36 @@ import {
   splitAiPromptIntoChunks,
 } from './aiPromptBuilder';
 import {resolveTradeResult} from './skillInsights';
+import {RankCrest, RankShowcaseTab} from './RankBadge';
+import {
+  type RankGameMode,
+  getApexTargetInfo,
+  getEmblemByIndex,
+  getLevelFromPromotions,
+  useRankProgress,
+} from './rankStore';
 
 export type DataScopeMode = 'recent100' | 'recent200' | 'recent300' | 'all';
+export type RightWingTab = 'level' | 'menu' | 'ai';
+
+export interface WingMenuActions {
+  maMode: string;
+  onToggleMa200: () => void;
+  alarmOn: boolean;
+  onToggleAlarm: () => void;
+  zoomPct: number;
+  candleCount: number;
+  onAlignZoom: () => void;
+  onSaveStandaloneHtml: () => void;
+  onOpenBackup: () => void;
+  onOpenShortcuts: () => void;
+  onStartGame: () => void;
+  onStartFailReview: () => void;
+  failedCount: number;
+  activePlayMode: 'game' | 'failReview' | 'live' | 'review';
+  isFullscreen?: boolean;
+  onToggleFullscreen?: () => void;
+}
 
 const MIN_STAT_TRADES = 100;
 const MAX_SINGLE_CHAT_CHARS = 3800;
@@ -37,7 +74,7 @@ interface AiPromptPanelProps {
   ctx: ReportContext;
   onCopied?: (msg: string) => void;
   onOpenReport?: () => void;
-  onOpenLatestRps?: (mode: 'game' | 'candle') => void;
+  onOpenLatestRps?: (mode: 'game') => void;
   focusRequest?: {
     topic?: AiPromptTopicId;
     cat?: ExportCategory;
@@ -46,13 +83,16 @@ interface AiPromptPanelProps {
     preview?: boolean;
     seq: number;
   } | null;
+  activeTab?: RightWingTab;
+  onTabChange?: (tab: RightWingTab) => void;
+  levelFocusMode?: RankGameMode;
+  onLevelFocusModeChange?: (mode: RankGameMode) => void;
+  wingActions?: WingMenuActions;
 }
 
 const CAT_TABS: {id: ExportCategory; label: string}[] = [
   {id: 'all', label: '전체'},
   {id: 'game', label: '랜덤'},
-  {id: 'real', label: '실전'},
-  {id: 'candle', label: '봉판단'},
 ];
 
 const TONE_OPTIONS: {id: AiPromptTone; label: string; desc: string}[] = [
@@ -95,7 +135,31 @@ export function AiPromptPanel({
   onOpenReport,
   onOpenLatestRps,
   focusRequest,
+  activeTab,
+  onTabChange,
+  levelFocusMode,
+  onLevelFocusModeChange,
+  wingActions,
 }: AiPromptPanelProps) {
+  const [internalTab, setInternalTab] = useState<RightWingTab>('level');
+  const [internalLevelMode, setInternalLevelMode] = useState<RankGameMode>('game');
+  const currentTab: RightWingTab = activeTab ?? internalTab;
+  const setCurrentTab = (next: RightWingTab) => {
+    if (onTabChange) onTabChange(next);
+    else setInternalTab(next);
+  };
+  const currentLevelMode: RankGameMode = levelFocusMode ?? internalLevelMode;
+  const setCurrentLevelMode = (next: RankGameMode) => {
+    if (onLevelFocusModeChange) onLevelFocusModeChange(next);
+    else setInternalLevelMode(next);
+  };
+  const rankProgress = useRankProgress();
+  const activeRankTrack = rankProgress[currentLevelMode];
+  const activeRankLv = getLevelFromPromotions(activeRankTrack.promotions);
+  const activeEmblem = getEmblemByIndex(activeRankTrack.emblemTierIdx);
+  const activeLpInfo = getApexTargetInfo(activeRankTrack.emblemTierIdx, activeRankTrack.lp);
+  void activeRankLv;
+
   const [cat, setCat] = useState<ExportCategory>('all');
   const [tone, setTone] = useState<AiPromptTone>('action');
   const [density, setDensity] = useState<AiPromptDensity>('digest');
@@ -114,7 +178,9 @@ export function AiPromptPanel({
 
   useEffect(() => {
     if (!focusRequest?.seq) return;
-    if (focusRequest.cat) setCat(focusRequest.cat);
+    if (focusRequest.cat) {
+      setCat(focusRequest.cat === 'real' ? 'all' : focusRequest.cat);
+    }
     if (focusRequest.scopeMode) {
       if (
         focusRequest.scopeMode === 'recent100' ||
@@ -131,6 +197,8 @@ export function AiPromptPanel({
       const normalized = normalizeAiTopicId(focusRequest.topic);
       if (focusRequest.preview) setPreviewTopic(normalized);
     }
+    if (onTabChange) onTabChange('ai');
+    else setInternalTab('ai');
   }, [
     focusRequest?.seq,
     focusRequest?.cat,
@@ -140,7 +208,6 @@ export function AiPromptPanel({
   ]);
 
   const counts = useMemo(() => {
-    const real = (ctx.realTrades || []).length;
     const virt = (ctx.virtualTrades || []).length;
     const rev = (ctx.reviewTrades || []).length;
     const gameActive = (ctx.gameTrades || []).length;
@@ -148,20 +215,16 @@ export function AiPromptPanel({
       (sum, s) => sum + ((s?.items || []).length || 0),
       0,
     );
-    const candle = (ctx.candleTrades || []).length;
     return {
-      all: real + virt + rev + gameActive + liq + candle,
+      all: virt + rev + gameActive + liq,
       game: gameActive + liq,
-      real,
-      candle,
+      real: 0,
     };
   }, [
-    ctx.realTrades,
     ctx.virtualTrades,
     ctx.reviewTrades,
     ctx.gameTrades,
     ctx.liquidatedSets,
-    ctx.candleTrades,
   ]);
 
   const sliceOpts = useMemo<ReportSliceOptions>(() => {
@@ -220,7 +283,7 @@ export function AiPromptPanel({
     setPreviewChunkIdx(0);
   }, [previewTopic, density, cat, scopeMode]);
 
-  const rpsMode: 'game' | 'candle' = cat === 'candle' ? 'candle' : 'game';
+  const rpsMode: 'game' = 'game';
   const rpsStats = useMemo(() => {
     const SET_SIZE = 10;
     if (!open) {
@@ -232,7 +295,7 @@ export function AiPromptPanel({
         curDots: Array.from({length: SET_SIZE}, () => 'empty' as const),
       };
     }
-    const list = rpsMode === 'candle' ? ctx.candleTrades || [] : ctx.gameTrades || [];
+    const list = ctx.gameTrades || [];
     const n = list.length;
     const completed = Math.floor(n / SET_SIZE);
     let mw = 0;
@@ -243,9 +306,7 @@ export function AiPromptPanel({
       let eq = 1;
       for (const it of chunk) {
         const res = resolveTradeResult(it, rpsMode, ctx.feeRate);
-        const isDirFlat =
-          res.isDirectionOnly && !res.liquidated && Math.abs(res.pct) <= 1e-9;
-        if (!isDirFlat && res.won) w += 1;
+        if (res.won) w += 1;
         eq = Math.max(0, eq * (1 + res.pct / 100));
       }
       if (w >= 6 || (w === 5 && eq >= 1)) mw += 1;
@@ -256,13 +317,10 @@ export function AiPromptPanel({
       const it = list[curStart + i];
       if (!it) return 'empty' as const;
       const res = resolveTradeResult(it, rpsMode, ctx.feeRate);
-      const isDirFlat =
-        res.isDirectionOnly && !res.liquidated && Math.abs(res.pct) <= 1e-9;
-      if (isDirFlat) return 'flat' as const;
       return res.won ? ('win' as const) : ('loss' as const);
     });
     return {n, completed, mw, ml, curDots};
-  }, [open, rpsMode, ctx.candleTrades, ctx.gameTrades, ctx.feeRate]);
+  }, [open, ctx.gameTrades, ctx.feeRate]);
 
   useEffect(() => {
     if (!open || !previewTopic) return;
@@ -345,37 +403,229 @@ export function AiPromptPanel({
   return (
     <>
       <aside
-        aria-label="AI 질문 복사 패널"
-        className="flex h-full w-[288px] shrink-0 flex-col border-l border-white/[0.08] bg-[#090d14] text-[#eef2f7] select-none"
+        aria-label="오른쪽 통합 메뉴 패널"
+        className="flex h-full w-[304px] shrink-0 flex-col border-l border-white/[0.08] bg-[#090d14] text-[#eef2f7] select-none"
       >
         {/* Header */}
         <div className="flex h-[41px] shrink-0 items-center justify-between border-b border-white/[0.08] bg-[#0b1019] px-3">
-          <div className="flex items-baseline gap-2 min-w-0">
+          <div className="flex items-center gap-2 min-w-0">
+            {currentTab === 'level' && <RankCrest emblem={activeEmblem} size={22} />}
             <span className="text-[12px] font-bold tracking-[-0.015em] text-[#eef2f7] whitespace-nowrap truncate">
-              AI 질문 복사
+              {currentTab === 'level'
+                ? '계급장 · 누적 레벨'
+                : currentTab === 'menu'
+                  ? '차트 메뉴 · 저장'
+                  : 'AI 질문 복사'}
             </span>
+            {currentTab === 'ai' && (
+              <span
+                className="font-mono-num text-[10px] text-[#38bdf8] font-semibold whitespace-nowrap"
+                title={`전체 ${totalInCat}건 중 ${selectedCount}건 제출`}
+              >
+                {selectedCount}건
+              </span>
+            )}
             <span
-              className="font-mono-num text-[10px] text-[#38bdf8] font-semibold whitespace-nowrap"
-              title={`전체 ${totalInCat}건 중 ${selectedCount}건 제출`}
+              className="font-mono-num text-[10px] font-extrabold whitespace-nowrap"
+              style={{color: activeEmblem.accentSoft}}
+              title={`${activeEmblem.name} ${activeRankTrack.lp}${activeLpInfo.targetLp ? ` / ${activeLpInfo.targetLp}` : ''} LP`}
             >
-              제출 {selectedCount}건
+              {activeEmblem.shortName} · {activeRankTrack.lp}
+              {activeLpInfo.targetLp ? `/${activeLpInfo.targetLp}` : ''}LP
             </span>
           </div>
           <button
             type="button"
             onClick={onClose}
-            title="오른쪽 AI 질문 패널 접기"
-            aria-label="오른쪽 AI 질문 패널 접기"
+            title="오른쪽 패널 접기"
+            aria-label="오른쪽 패널 접기"
             className="inline-flex h-6 w-6 items-center justify-center rounded-md text-slate-400 hover:bg-white/[0.07] hover:text-white cursor-pointer"
           >
             <X className="w-3.5 h-3.5" />
           </button>
         </div>
 
+        {/* 3-Tab Switcher: 레벨 | 메뉴 | AI 질문 */}
+        <div className="shrink-0 border-b border-white/[0.08] bg-[#070b12] px-2.5 py-1.5">
+          <div
+            role="tablist"
+            aria-label="오른쪽 패널 탭"
+            className="grid grid-cols-3 gap-1 rounded-lg border border-white/[0.08] bg-[#05080d] p-0.5"
+          >
+            {(
+              [
+                {id: 'level' as RightWingTab, label: '레벨', Icon: Trophy},
+                {id: 'menu' as RightWingTab, label: '메뉴', Icon: SlidersHorizontal},
+                {id: 'ai' as RightWingTab, label: 'AI 질문', Icon: Sparkles},
+              ] as const
+            ).map(({id, label, Icon}) => {
+              const active = currentTab === id;
+              return (
+                <button
+                  key={id}
+                  role="tab"
+                  type="button"
+                  aria-selected={active}
+                  onClick={() => setCurrentTab(id)}
+                  className={`inline-flex h-7 items-center justify-center gap-1.5 rounded-md text-[11px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                    active
+                      ? id === 'level'
+                        ? 'bg-amber-500/18 text-amber-100 border border-amber-400/45'
+                        : id === 'menu'
+                          ? 'bg-emerald-500/16 text-emerald-100 border border-emerald-400/40'
+                          : 'bg-[#38bdf8]/20 text-[#e0f2fe] border border-[#38bdf8]/45'
+                      : 'border border-transparent text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5 shrink-0" />
+                  <span>{label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Tab 1: Level & LoL-style Crest Showcase */}
+        {currentTab === 'level' && (
+          <RankShowcaseTab
+            focusMode={currentLevelMode}
+            onFocusModeChange={setCurrentLevelMode}
+            gameLev={ctx.gameLev || 5}
+            onStartGame={wingActions?.onStartGame}
+            onNotify={onCopied}
+          />
+        )}
+
+        {/* Tab 2: Reorganized Chart Menus & File Save */}
+        {currentTab === 'menu' && (
+          <div className="flex flex-1 min-h-0 flex-col overflow-y-auto px-3 py-3 space-y-3.5">
+            {wingActions ? (
+              <>
+                {/* Group 1: Chart Display */}
+                <section className="space-y-1.5">
+                  <div className="px-0.5 text-[10.5px] font-bold text-slate-300">차트 표시</div>
+                  <div className="space-y-1.5">
+                    <button
+                      type="button"
+                      onClick={wingActions.onToggleMa200}
+                      aria-pressed={wingActions.maMode === '200'}
+                      className={`flex w-full items-center justify-between rounded-lg border px-2.5 py-2 text-left cursor-pointer transition-colors ${
+                        wingActions.maMode === '200'
+                          ? 'border-white/55 bg-white/[0.11] text-white'
+                          : 'border-white/[0.08] bg-white/[0.025] text-slate-200 hover:bg-white/[0.055]'
+                      }`}
+                    >
+                      <span className="inline-flex items-center gap-2 text-[11px] font-semibold">
+                        <TrendingUp className="w-3.5 h-3.5 text-slate-300" />
+                        200일선 단독 표시
+                      </span>
+                      <span
+                        className={`font-mono-num text-[10px] font-bold ${
+                          wingActions.maMode === '200' ? 'text-white' : 'text-slate-500'
+                        }`}
+                      >
+                        {wingActions.maMode === '200' ? 'ON' : 'OFF'}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={wingActions.onToggleAlarm}
+                      aria-pressed={wingActions.alarmOn}
+                      className={`flex w-full items-center justify-between rounded-lg border px-2.5 py-2 text-left cursor-pointer transition-colors ${
+                        wingActions.alarmOn
+                          ? 'border-amber-400/55 bg-amber-500/15 text-amber-100'
+                          : 'border-white/[0.08] bg-white/[0.025] text-slate-200 hover:bg-white/[0.055]'
+                      }`}
+                    >
+                      <span className="inline-flex items-center gap-2 text-[11px] font-semibold">
+                        {wingActions.alarmOn ? (
+                          <Bell className="w-3.5 h-3.5 text-amber-300" />
+                        ) : (
+                          <BellOff className="w-3.5 h-3.5 text-slate-400" />
+                        )}
+                        그림 터치 알람
+                      </span>
+                      <span
+                        className={`font-mono-num text-[10px] font-bold ${
+                          wingActions.alarmOn ? 'text-amber-300' : 'text-slate-500'
+                        }`}
+                      >
+                        {wingActions.alarmOn ? 'ON' : 'OFF'}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={wingActions.onAlignZoom}
+                      className="flex w-full items-center justify-between rounded-lg border border-white/[0.08] bg-white/[0.025] px-2.5 py-2 text-left text-slate-200 hover:bg-white/[0.055] cursor-pointer transition-colors"
+                    >
+                      <span className="inline-flex items-center gap-2 text-[11px] font-semibold">
+                        <LocateFixed className="w-3.5 h-3.5 text-sky-300" />
+                        현재 봉 위치 정렬
+                      </span>
+                      <span className="font-mono-num text-[10.5px] font-bold text-sky-300">
+                        {wingActions.zoomPct}% · {wingActions.candleCount}봉
+                      </span>
+                    </button>
+                  </div>
+                </section>
+
+                {/* Group 2: Save & Backup */}
+                <section className="space-y-1.5">
+                  <div className="px-0.5 text-[10.5px] font-bold text-slate-300">파일 · 백업 · 설정</div>
+                  <div className="space-y-1.5">
+                    <button
+                      type="button"
+                      onClick={wingActions.onSaveStandaloneHtml}
+                      title="기존 HTML 파일을 직접 골라 바로 덮어씁니다 (기본 파일명: trading-review-standalone.html)."
+                      className="flex w-full items-center justify-between rounded-lg border border-emerald-400/55 bg-emerald-500/18 px-3 py-2.5 text-left text-emerald-100 hover:border-emerald-300 hover:bg-emerald-500/26 cursor-pointer transition-colors"
+                    >
+                      <span className="inline-flex items-center gap-2 text-[11.5px] font-extrabold">
+                        <FileDown className="w-4 h-4 shrink-0 text-emerald-300" />
+                        단일 HTML 다운로드
+                      </span>
+                      <span className="text-[9.5px] font-semibold text-emerald-200/80 whitespace-nowrap">
+                        덮어쓰기
+                      </span>
+                    </button>
+
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={wingActions.onOpenBackup}
+                        className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-white/[0.1] bg-white/[0.03] px-2 text-[10.5px] font-semibold text-slate-200 hover:bg-white/[0.07] cursor-pointer whitespace-nowrap"
+                      >
+                        <Download className="w-3.5 h-3.5 text-slate-300" />
+                        백업 · 보고서
+                      </button>
+                      <button
+                        type="button"
+                        onClick={wingActions.onOpenShortcuts}
+                        className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-white/[0.1] bg-white/[0.03] px-2 text-[10.5px] font-semibold text-slate-200 hover:bg-white/[0.07] cursor-pointer whitespace-nowrap"
+                      >
+                        <Keyboard className="w-3.5 h-3.5 text-slate-300" />
+                        단축키 설정
+                      </button>
+                    </div>
+                  </div>
+                </section>
+              </>
+            ) : (
+              <div className="py-8 text-center text-[11px] text-slate-500">
+                연결된 차트 메뉴가 없습니다.
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Tab 3: Existing AI Prompt Panel */}
+        {currentTab === 'ai' && (
+          <>
         {/* Submission Data Selector (Category + Scope + Set Picker) */}
         <div className="px-3 pt-2.5 pb-2.5 border-b border-white/[0.07] space-y-2">
           {/* Category tabs */}
-          <div className="grid grid-cols-4 gap-0.5 rounded-lg bg-[#06090f] p-0.5 border border-white/[0.08]">
+          <div className="grid grid-cols-2 gap-0.5 rounded-lg bg-[#06090f] p-0.5 border border-white/[0.08]">
             {CAT_TABS.map((t) => {
               const active = cat === t.id;
               return (
@@ -543,7 +793,7 @@ export function AiPromptPanel({
             <div className="min-w-0 space-y-0.5">
               <div className="flex items-center gap-1.5">
                 <span className="text-[10.5px] font-semibold text-slate-200 whitespace-nowrap">
-                  {rpsMode === 'candle' ? '봉판단' : '랜덤'} 10판 세트
+                  랜덤 10판 세트
                 </span>
                 <span className="inline-flex items-center gap-0.5">
                   {rpsStats.curDots.map((d, idx) => (
@@ -740,7 +990,7 @@ export function AiPromptPanel({
             </div>
           </div>
 
-          {onOpenReport && (
+          {onOpenReport && !wingActions && (
             <button
               type="button"
               onClick={onOpenReport}
@@ -751,6 +1001,8 @@ export function AiPromptPanel({
             </button>
           )}
         </div>
+          </>
+        )}
       </aside>
 
       {/* Preview Modal */}

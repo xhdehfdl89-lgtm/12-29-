@@ -282,11 +282,30 @@ function buildStandaloneHtmlFromDist(distDir: string): string | null {
     return null;
   }
 
-  return assembleStandaloneHtml(
-    html,
-    fs.readFileSync(jsPath, 'utf8'),
-    fs.readFileSync(cssPath, 'utf8'),
-  );
+  let js = fs.readFileSync(jsPath, 'utf8');
+  let css = fs.readFileSync(cssPath, 'utf8');
+  const mimeMap: Record<string, string> = {
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.png': 'image/png',
+    '.webp': 'image/webp',
+    '.gif': 'image/gif',
+    '.svg': 'image/svg+xml',
+  };
+  for (const name of fs.readdirSync(assetsDir)) {
+    const ext = path.extname(name).toLowerCase();
+    const mime = mimeMap[ext];
+    if (!mime) continue;
+    const token = `/assets/${name}`;
+    if (!js.includes(token) && !css.includes(token)) continue;
+    const filePath = path.resolve(assetsDir, name);
+    if (!filePath.startsWith(assetsDir + path.sep) || !fs.statSync(filePath).isFile()) continue;
+    const dataUri = `data:${mime};base64,${fs.readFileSync(filePath).toString('base64')}`;
+    if (js.includes(token)) js = js.split(token).join(dataUri);
+    if (css.includes(token)) css = css.split(token).join(dataUri);
+  }
+
+  return assembleStandaloneHtml(html, js, css);
 }
 
 let standaloneBuildInFlight: Promise<string> | null = null;
@@ -381,17 +400,17 @@ function githubBackupZipPlugin(rootDir: string): Plugin {
           try {
             const htmlStr = await buildStandaloneHtmlOnDemand(rootDir);
             const buf = Buffer.from(htmlStr, 'utf8');
-            const dateTag = new Date().toISOString().slice(0, 10);
             res.statusCode = 200;
             res.setHeader('Content-Type', 'text/html; charset=utf-8');
             res.setHeader(
               'Content-Disposition',
-              `attachment; filename="trading-review-standalone-${dateTag}.html"`,
+              `attachment; filename="${STANDALONE_HTML_FILENAME}"`,
             );
             res.setHeader('Cache-Control', 'no-store');
             res.setHeader('Content-Length', String(buf.length));
             res.end(buf);
           } catch (err) {
+            console.error('[standalone-html] build failed:', err);
             res.statusCode = 500;
             res.setHeader('Content-Type', 'text/plain; charset=utf-8');
             res.end(

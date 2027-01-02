@@ -19,7 +19,6 @@ import {
 
 interface SkillInsightsPanelProps {
   gameTrades?: TradeLike[];
-  candleTrades?: TradeLike[];
   realTrades?: TradeLike[];
   virtualTrades?: TradeLike[];
   defaultLev?: number;
@@ -27,7 +26,7 @@ interface SkillInsightsPanelProps {
   compact?: boolean;
   defaultSource?: InsightSourceId;
   onCopied?: (msg: string) => void;
-  onOpenAiPrompt?: (cat: 'all' | 'game' | 'candle' | 'real') => void;
+  onOpenAiPrompt?: (cat: 'all' | 'game' | 'real') => void;
 }
 
 async function copyTextSafe(text: string): Promise<boolean> {
@@ -241,7 +240,6 @@ function VerdictChip({
 
 export function SkillInsightsPanel({
   gameTrades = [],
-  candleTrades = [],
   realTrades = [],
   virtualTrades = [],
   defaultLev = 5,
@@ -262,14 +260,10 @@ export function SkillInsightsPanel({
     () => [
       {
         id: 'all' as InsightSourceId,
-        label: '전체 (게임+봉판단)',
-        count: gameTrades.length + candleTrades.length,
+        label: '전체 (랜덤게임)',
+        count: gameTrades.length,
       },
       {id: 'game' as InsightSourceId, label: '랜덤 게임', count: gameTrades.length},
-      {id: 'candle' as InsightSourceId, label: '봉판단', count: candleTrades.length},
-      ...(realTrades.length > 0 || !compact
-        ? [{id: 'real' as InsightSourceId, label: '내 매매', count: realTrades.length}]
-        : []),
       ...(virtualTrades.length > 0 || !compact
         ? [
             {
@@ -280,16 +274,15 @@ export function SkillInsightsPanel({
           ]
         : []),
     ],
-    [gameTrades.length, candleTrades.length, realTrades.length, virtualTrades.length, compact],
+    [gameTrades.length, virtualTrades.length, compact],
   );
 
   const activeTrades = useMemo(() => {
     if (source === 'game') return gameTrades;
-    if (source === 'candle') return candleTrades;
     if (source === 'real') return realTrades;
     if (source === 'virtual') return virtualTrades;
-    return [...gameTrades, ...candleTrades];
-  }, [source, gameTrades, candleTrades, realTrades, virtualTrades]);
+    return gameTrades;
+  }, [source, gameTrades, realTrades, virtualTrades]);
 
   const partial = useMemo(() => computePartialAnalysis(activeTrades), [activeTrades]);
   const tf = useMemo(
@@ -393,7 +386,7 @@ export function SkillInsightsPanel({
 
   const aiSourceLabel = useMemo(() => {
     const found = sources.find((s) => s.id === source);
-    return found ? found.label : '전체 (게임+봉판단)';
+    return found ? found.label : '전체 (랜덤게임)';
   }, [sources, source]);
 
   const skill5Snapshot = useMemo<Skill5Snapshot>(() => {
@@ -532,8 +525,8 @@ export function SkillInsightsPanel({
     }
   };
 
-  const mappedPromptCat: 'all' | 'game' | 'candle' | 'real' =
-    source === 'game' ? 'game' : source === 'candle' ? 'candle' : source === 'real' ? 'real' : 'all';
+  const mappedPromptCat: 'all' | 'game' | 'real' =
+    source === 'game' ? 'game' : source === 'real' ? 'real' : 'all';
 
   return (
     <div className={compact ? 'space-y-3' : 'p-3 space-y-3.5'}>
@@ -751,7 +744,7 @@ export function SkillInsightsPanel({
             선택한 분류에 아직 분석할 매매 기록이 없습니다
           </div>
           <p className="text-[11.5px] text-slate-400">
-            랜덤 차트게임·봉판단·실제 매매 기록이 쌓이면 4가지 질문의 데이터 비교가 자동으로
+            랜덤 차트게임·복기 기록이 쌓이면 4가지 질문의 데이터 비교가 자동으로
             계산됩니다.
           </p>
         </div>
@@ -875,7 +868,7 @@ export function SkillInsightsPanel({
             {partial.untrackedCount > 0 && (
               <div className="text-[9.5px] text-slate-500">
                 ※ 이전 기록 중 반익 정보가 없는 {partial.untrackedCount}건은 왜곡 방지를 위해 A/B
-                비교에서 제외했습니다. 앞으로 실행하는 게임/봉판단 거래는 반익 O·X가 모두 정밀
+                비교에서 제외했습니다. 앞으로 실행하는 게임 거래는 반익 O·X가 모두 정밀
                 시뮬로 자동 저장됩니다.
               </div>
             )}
@@ -1177,7 +1170,7 @@ export function SkillInsightsPanel({
 
             {tp.candidates.length === 0 ? (
               <div className="rounded-lg border border-slate-800/80 bg-[#080c14] px-3 py-5 text-center text-[11px] text-slate-400">
-                반익절 목표 %별 비교에 필요한 MFE/스윕 기록이 아직 없습니다. 앞으로 실행하는 게임·봉판단 거래는 3%~50%/없음까지 모두 자동 정밀 시뮬레이션되어 저장됩니다.
+                반익절 목표 %별 비교에 필요한 MFE/스윕 기록이 아직 없습니다. 앞으로 실행하는 게임 거래는 3%~50%/없음까지 모두 자동 정밀 시뮬레이션되어 저장됩니다.
               </div>
             ) : (
               <>

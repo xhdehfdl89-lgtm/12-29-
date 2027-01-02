@@ -621,7 +621,6 @@ aside[aria-label="매매 목록 사이드바"] button[data-nav-selected="true"].
   white-space: nowrap;
 }
 .play-cluster-btn:hover { color: #fff; background: rgba(255, 255, 255, 0.06); }
-.play-cluster-btn-candle { color: #e0f2fe !important; background: rgba(56, 189, 248, 0.15) !important; border-color: rgba(56, 189, 248, 0.38) !important; }
 .play-cluster-btn-game { color: #ede9fe !important; background: rgba(167, 139, 250, 0.16) !important; border-color: rgba(167, 139, 250, 0.4) !important; }
 .play-cluster-btn-review { color: #fde68a !important; background: rgba(240, 180, 76, 0.18) !important; border-color: rgba(240, 180, 76, 0.5) !important; }
 

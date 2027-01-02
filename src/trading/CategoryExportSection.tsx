@@ -9,8 +9,8 @@ import {
 
 interface CategoryExportSectionProps {
   ctx: ReportContext;
-  realCount: number;
-  candleCount: number;
+  realCount?: number;
+  candleCount?: number;
   gameCount: number;
   liqCount: number;
   totalCount: number;
@@ -24,20 +24,6 @@ const CATEGORIES: {
   accent: string;
   activeCls: string;
 }[] = [
-  {
-    id: 'candle',
-    label: '봉판단',
-    sub: '1x 방향 연습 · Tab 추천세팅 포함',
-    accent: 'text-amber-300',
-    activeCls: 'border-amber-400/70 bg-amber-500/15 text-amber-100',
-  },
-  {
-    id: 'real',
-    label: '실제 매매',
-    sub: '실전 기록 · ` 5대 진단 포함',
-    accent: 'text-sky-300',
-    activeCls: 'border-sky-400/70 bg-sky-500/15 text-sky-100',
-  },
   {
     id: 'game',
     label: '랜덤게임 연습',
@@ -56,19 +42,15 @@ const CATEGORIES: {
 
 export function CategoryExportSection({
   ctx,
-  realCount,
-  candleCount,
   gameCount,
   liqCount,
   totalCount,
   onDownloaded,
 }: CategoryExportSectionProps) {
-  const [cat, setCat] = useState<ExportCategory>('candle');
+  const [cat, setCat] = useState<ExportCategory>('game');
   const [lastMsg, setLastMsg] = useState<string | null>(null);
 
   const countFor = (id: ExportCategory) => {
-    if (id === 'candle') return candleCount;
-    if (id === 'real') return realCount;
     if (id === 'game') return gameCount + liqCount;
     return totalCount;
   };
@@ -96,7 +78,7 @@ export function CategoryExportSection({
         </div>
       </div>
 
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
         {CATEGORIES.map((c) => {
           const n = countFor(c.id);
           const active = cat === c.id;

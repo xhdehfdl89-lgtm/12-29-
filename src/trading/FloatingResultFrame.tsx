@@ -162,7 +162,8 @@ interface FloatingResultFrameProps {
   minWidth?: number;
   maxWidth?: number;
   minHeight?: number;
-  defaultPos?: {top: number; right: number};
+  defaultPos?: {top: number; right?: number; left?: number};
+  centerByDefault?: boolean;
   onCardRectChange?: (
     rect: {left: number; top: number; right: number; bottom: number} | null,
   ) => void;
@@ -185,6 +186,7 @@ export function FloatingResultFrame({
   maxWidth = BASE_MAX_W,
   minHeight = BASE_MIN_H,
   defaultPos = {top: 44, right: 102},
+  centerByDefault = false,
   onCardRectChange,
 }: FloatingResultFrameProps) {
   const cardRef = useRef<HTMLDivElement | null>(null);
@@ -442,7 +444,15 @@ export function FloatingResultFrame({
 
   const isDefaultPos = layout.x === null || layout.y === null;
   const posStyle = isDefaultPos
-    ? {top: defaultPos.top, right: defaultPos.right}
+    ? centerByDefault
+      ? {
+          left: '50%',
+          top: '50%',
+          transform: 'translate(-50%, -50%)',
+        }
+      : defaultPos.left != null
+        ? {top: defaultPos.top, left: defaultPos.left}
+        : {top: defaultPos.top, right: defaultPos.right ?? 102}
     : {left: layout.x as number, top: layout.y as number};
 
   return (

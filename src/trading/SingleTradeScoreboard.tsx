@@ -1,6 +1,7 @@
 import {memo, useCallback, useEffect, useState} from 'react';
 import {X} from 'lucide-react';
 import {FloatingResultFrame} from './FloatingResultFrame';
+import {CELEBRATION_VISIBLE_EVENT} from './MatchResultCelebration';
 
 export interface SingleTradeScoreboardRow {
   label: string;
@@ -74,6 +75,9 @@ export const SingleTradeScoreboard = memo(function SingleTradeScoreboard({
     typeof window !== 'undefined' ? (window.__singleTradeScoreboardPayload ?? null) : null,
   );
   const [dismissedKey, setDismissedKey] = useState<string | null>(null);
+  const [celebrationOpen, setCelebrationOpen] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? !!window.__matchCelebrationOpen : false,
+  );
 
   useEffect(() => {
     const onData = (ev: Event) => {
@@ -83,11 +87,24 @@ export const SingleTradeScoreboard = memo(function SingleTradeScoreboard({
         setDismissedKey(null);
       }
     };
+    const onCelVis = (ev: Event) => {
+      setCelebrationOpen(!!(ev as CustomEvent<boolean>).detail);
+    };
+    const onDismiss = (ev: Event) => {
+      const k = (ev as CustomEvent<string | null>).detail;
+      if (k) setDismissedKey(k);
+    };
     window.addEventListener(SINGLE_SCOREBOARD_EVENT, onData);
-    return () => window.removeEventListener(SINGLE_SCOREBOARD_EVENT, onData);
+    window.addEventListener(CELEBRATION_VISIBLE_EVENT, onCelVis);
+    window.addEventListener('trading-single-scoreboard-dismiss', onDismiss);
+    return () => {
+      window.removeEventListener(SINGLE_SCOREBOARD_EVENT, onData);
+      window.removeEventListener(CELEBRATION_VISIBLE_EVENT, onCelVis);
+      window.removeEventListener('trading-single-scoreboard-dismiss', onDismiss);
+    };
   }, []);
 
-  const visible = !suppressed && !!payload && dismissedKey !== payload.key;
+  const visible = !suppressed && !celebrationOpen && !!payload && dismissedKey !== payload.key;
 
   const handleRectChange = useCallback(
     (rect: {left: number; top: number; right: number; bottom: number} | null) => {
