@@ -283,6 +283,7 @@ export function AiPromptPanel({
     setPreviewChunkIdx(0);
   }, [previewTopic, density, cat, scopeMode]);
 
+  type RpsDot = 'empty' | 'win' | 'loss' | 'flat';
   const rpsMode: 'game' = 'game';
   const rpsStats = useMemo(() => {
     const SET_SIZE = 10;
@@ -292,7 +293,7 @@ export function AiPromptPanel({
         completed: 0,
         mw: 0,
         ml: 0,
-        curDots: Array.from({length: SET_SIZE}, () => 'empty' as const),
+        curDots: Array.from({length: SET_SIZE}, (): RpsDot => 'empty'),
       };
     }
     const list = ctx.gameTrades || [];
@@ -313,11 +314,11 @@ export function AiPromptPanel({
       else ml += 1;
     }
     const curStart = n === 0 ? 0 : n % SET_SIZE === 0 ? n - SET_SIZE : n - (n % SET_SIZE);
-    const curDots = Array.from({length: SET_SIZE}, (_, i) => {
+    const curDots: RpsDot[] = Array.from({length: SET_SIZE}, (_, i): RpsDot => {
       const it = list[curStart + i];
-      if (!it) return 'empty' as const;
+      if (!it) return 'empty';
       const res = resolveTradeResult(it, rpsMode, ctx.feeRate);
-      return res.won ? ('win' as const) : ('loss' as const);
+      return res.won ? 'win' : 'loss';
     });
     return {n, completed, mw, ml, curDots};
   }, [open, ctx.gameTrades, ctx.feeRate]);
